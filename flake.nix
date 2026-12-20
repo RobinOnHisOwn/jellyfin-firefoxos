@@ -30,6 +30,12 @@
           zip -Xq ../application.zip *
         '';
         webide = import ./tools/vm.nix { inherit pkgs guest; app = default; };
+        tv = pkgs.writeShellScriptBin "tv" ''
+          cd ${./.} || exit 1
+          export PATH=${pkgs.unzip}/bin:$PATH
+          export TV_NC=${if pkgs.stdenv.isDarwin then "/usr/bin/nc" else "${pkgs.netcat-openbsd}/bin/nc"}
+          exec ${pkgs.nodejs}/bin/node tools/tv.mjs "$@"
+        '';
       });
 
       devShells = eachSystem (pkgs: {
@@ -44,12 +50,14 @@
           node ${./tests/probe.mjs} .
           JELLYFIN_TEST_APP=${./app} node ${./tests/api.mjs}
           JELLYFIN_TEST_APP=${./app} node ${./tests/client.mjs}
+          JELLYFIN_TEST_APP=${./app} node ${./tests/session.mjs}
           ffmpeg -v error -xerror -i clip.mp4 -map 0:v -map 0:a -f null -
           touch "$out"
         '';
         launcher = pkgs.runCommand "check-webide" { } ''
           cd ${./.}
           ${pkgs.nodejs}/bin/node tests/webide.mjs
+          ${pkgs.nodejs}/bin/node tests/rollout.mjs
           touch "$out"
         '';
       });

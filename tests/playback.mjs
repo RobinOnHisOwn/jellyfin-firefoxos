@@ -10,19 +10,21 @@ const chrome = process.env.CHROME || (process.platform === 'darwin' ? '/Applicat
 const dir = mkdtempSync('/tmp/jffos-playback-');
 let browser, server, timeout;
 try {
-  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25',
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=25',
     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000', '-t', '48', '-c:v', 'libx264',
-    '-profile:v', 'baseline', '-level', '3.1', '-g', '100', '-sc_threshold', '0', '-c:a', 'aac',
+    '-preset', 'ultrafast', '-crf', '30', '-profile:v', 'baseline', '-level', '4.0', '-g', '100', '-sc_threshold', '0', '-c:a', 'aac',
     '-f', 'hls', '-hls_time', '4', '-hls_list_size', '0', '-hls_segment_type', 'fmp4',
     '-hls_fmp4_init_filename', '-1.mp4', '-hls_segment_filename', '%d.mp4', 'main.m3u8'], { cwd: dir });
   const playlist = readFileSync(join(dir,'main.m3u8'),'utf8').replace(/(-?\d+\.mp4)/g,'hls1/main/$1');
-  const page = `<!doctype html><video muted></video><div><strong></strong></div><script src="/player.js"></script>
+  const page = `<!doctype html><main></main><script src="/player.js"></script><script src="/controls.js"></script>
   <script>
-    const video = document.querySelector('video');
+    function node(tag,name,label) {
+      const n = document.createElement(tag); n.className = name || ''; n.textContent = label || ''; return n;
+    }
     const reports = [];
     function done(result) { fetch('/result', {method:'POST', body:JSON.stringify(result)}); }
     window.onerror = message => done({error:message});
-    const client = { user:{Id:'test'}, deviceId:'test', request(method,path,params,body,cb,unused,type) {
+    const client = { user:{Id:'test'}, deviceId:'test', get(path,params,cb){cb(null,{});}, request(method,path,params,body,cb,unused,type) {
       if (path.endsWith('/PlaybackInfo')) {
         setTimeout(() => cb(null,{MediaSources:[{Id:'abc',SupportsTranscoding:true,TranscodingSubProtocol:'hls'}],PlaySessionId:'test'}),0);
         return {abort(){}};
@@ -36,12 +38,19 @@ try {
     setTimeout(()=>done({error:'Stalled: '+JSON.stringify({phase,time:video.currentTime,seeking:video.seeking,
       ready:video.readyState,frames:video.getVideoPlaybackQuality().totalVideoFrames,reports,
       buffered:Array.from({length:video.buffered.length},(_,i)=>[video.buffered.start(i),video.buffered.end(i)])})}),8000);
-    const player = JellyfinPlayer(client,{Id:'abc'},32,video,document.querySelector('strong'),error=>{
+    const prefs={height:1080,rate:1,muted:true,zoom:1,after:'Stopp'};
+    const player = TVControls(client,{Id:'abc',Name:'Offline'},32,document.querySelector('main'),node,prefs,{},error=>{
       done({error,phase,reports,released:!video.hasAttribute('src')});
     });
+    const video = document.querySelector('video');
     video.addEventListener('timeupdate',()=>{
       if (video.seeking || !video.videoWidth || !video.getVideoPlaybackQuality().totalVideoFrames) return;
       if (phase===0 && video.currentTime>32.2) {
+        if (video.videoWidth!==1920 || video.videoHeight!==1080) throw Error('Expected 1080p video');
+        player.key(40);
+        if (!/1080p/.test(document.activeElement.textContent)) throw Error('missing 1080p menu');
+        player.key(39);player.key(27);
+        if (prefs.height!==1080) throw Error('cancel changed quality');
         phase=1; player.key(13); if (!video.paused) throw Error('pause failed');
         player.key(13); player.key(37);
       } else if (phase===1 && video.currentTime>22.6 && video.currentTime<30) {
@@ -56,7 +65,7 @@ try {
     timeout = setTimeout(()=>reject(Error('Decoder check timed out')),20000);
     server = createServer((req,res)=>{
       if (req.url === '/') { res.setHeader('Content-Type','text/html'); res.end(page); }
-      else if (req.url === '/player.js') res.end(readFileSync('result/app/player.js'));
+      else if (req.url === '/player.js' || req.url === '/controls.js') res.end(readFileSync('result/app'+req.url));
       else if (req.url === '/Videos/abc/main.m3u8') res.end(playlist);
       else if (/^\/Videos\/abc\/hls1\/main\/(-1|[0-9]|1[01])\.mp4$/.test(req.url)) res.end(readFileSync(join(dir,req.url.split('/').pop())));
       else if (req.url === '/result' && req.method === 'POST') {
@@ -74,7 +83,7 @@ try {
   assert.equal(outcome.phase,3);
   assert.ok(outcome.released);
   for (const path of ['/Sessions/Playing','/Sessions/Playing/Progress','/Sessions/Playing/Stopped','/Videos/ActiveEncodings']) assert.ok(outcome.reports.includes(path),path);
-  console.log('Decoded H.264/AAC fMP4: resume, pause, unbuffered seek, forward, stop and cleanup passed');
+  console.log('Decoded 1920x1080 H.264/AAC fMP4: resume, pause, unbuffered seek, forward, stop and cleanup passed');
 } finally {
   clearTimeout(timeout);server?.close();server?.closeAllConnections();
   if (browser?.pid && browser.exitCode===null && browser.kill()) await once(browser,'exit');

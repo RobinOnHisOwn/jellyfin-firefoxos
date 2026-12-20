@@ -42,6 +42,7 @@ const key = (keyCode, key) => {
   return handled;
 };
 assert.match(nodes.details.textContent, /MSE: nein/);
+assert.match(nodes.details.textContent, /IndexedDB: nein/);
 assert.ok(key(13));
 assert.equal(video.paused, false);
 key(0, 'MediaPlayPause');

@@ -1,15 +1,58 @@
 # Jellyfin für Firefox OS TV
 
 Unabhängiger, inoffizieller Client für den Panasonic TX-55EXW584 (2017).
-**Stand: Anmeldung am TV mit 0.3.0 vom Besitzer bestätigt. Player 0.4.0 lokal getestet, noch nicht auf dem TV installiert.** Gecko 34.0 / B2G 2.1 auf ARM, 1920×1080. Der eigenständige Client enthält Serververbindung, Login, Bibliotheken, Suche, Detailansichten und Fernbedienungsnavigation.
+**Stand: Anmeldung am TV mit 0.3.0 vom Besitzer bestätigt. Player 0.5.0 lokal getestet, noch nicht auf dem TV installiert.** Gecko 34.0 / B2G 2.1 auf ARM, 1920×1080. Der eigenständige Client enthält Serververbindung, Login, Bibliotheken, Suche, Detailansichten und Fernbedienungsnavigation.
 
-## Experimenteller Player (0.4.0)
+## Bibliotheken und Suche
+
+Mit ←/→ durch die Titel und am Rand zu **Vorherige Seite** bzw. **Nächste Seite** wechseln, mit OK bestätigen. Pro Seite werden bis zu 24 Titel geladen. Zurück aus den direkt geöffneten Titeldetails lädt dieselbe Seite und wählt den Titel erneut aus, sofern er noch dort steht. Die Suche startet ab zwei Zeichen. Die Startseite zeigt weiterhin je zwölf Einträge unter „Weiterschauen“ und „Zuletzt hinzugefügt“.
+
+Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token in der Bild-URL. Fehlt ein Bild oder ist es nicht lesbar, bleibt die Textkarte nutzbar. Es gibt keinen dauerhaften Bibliotheks- oder Bildcache in der App.
+
+## Experimenteller Player (0.5.0)
 
 Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. OK bzw. Play/Pause wechselt zwischen Wiedergabe und Pause, ←/→ springen zehn Sekunden, Zurück oder Stop beendet den Player. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin; die Übernahme der Position durch einen echten Server ist noch nicht geprüft.
 
-Erfordert HTTPS, Transcoding-Berechtigung und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Das feste HLS-Profil fordert bis zu 720p/30, 3 Mbit/s Video und AAC-Stereo an. Der Server muss dabei auch für kompatible Dateien transcodieren. Kein Direct Play, Live-TV, Untertitel- oder Tonspurwechsel. Der Client fordert nur eigene Jellyfin-Pfade mit Authorization-Header an und übernimmt keine URLs mit Zugangsdaten aus der Serverantwort. Siehe [Player-Plan](docs/plans/2026-12-20-player.md).
+Erfordert HTTPS, Transcoding-Berechtigung und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Auf der Detailseite zwischen **1080p/30** (Standard, 3 Mbit/s Video) und **720p/30** (2 Mbit/s) wechseln. Das sind Obergrenzen. Der Server muss auch für kompatible Dateien transcodieren. Kein Direct Play oder Live-TV.
 
-Optionaler Decodertest nach `nix build`: `node tests/playback.mjs` mit FFmpeg (libx264) und Chrome bzw. Chromium mit H.264/AAC-Unterstützung (`CHROME` kann den Browserpfad vorgeben). Der Test erzeugt stumme Browserwiedergabe mit synthetischen Video- und Audiospuren, lokalem Loopback-Server und temporärem Profil. Er prüft echte MSE-Wiedergabe, nicht die Jellyfin-Installation, Tonausgabe oder den Panasonic-Decoder.
+| Taste | Während der Wiedergabe |
+| --- | --- |
+| ↓ | Menü öffnen; ↑/↓ wählen eine Zeile, ←/→ ändern den Wert, OK übernimmt ihn. Zurück verwirft die Auswahl. |
+| ↑ | Angezeigten Abschnitt überspringen, sonst Menü öffnen. Erfordert Segmentdaten vom Server, z. B. für Intro oder Rückblick. |
+| ←/→ | Zehn Sekunden springen. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü. |
+| OK | Pause oder weiter. Zurück außerhalb des Menüs oder Stop beendet den Player. |
+
+Im Menü lassen sich Qualität, Tonspur und Untertitel bei laufendem oder pausiertem Video ändern. Das startet eine neue Transcoding-Sitzung an derselben Stelle. Jellyfin soll gewählte Untertitel ins Bild einbrennen; kein lokaler Untertitelversatz. Kapitel, Spuren und benachbarte Episoden erscheinen abhängig von den Serverdaten.
+
+Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung, Zoom und **Am Ende** (Stopp, Wiederholen oder bei Serien nächste Folge). Autoplay ist zunächst aus. Qualität, Tempo, Zoom und „Am Ende“ bleiben in `jellyfin.playback` für die zuletzt gespeicherte Kombination aus Server und Benutzer-ID erhalten. Stummschaltung bleibt sitzungsbezogen; Spurindizes werden nicht auf andere Folgen übertragen. Das Menü zeigt die vom Videoelement gemeldete Auflösung. [Funktionsvergleich und Quellen](docs/plans/2026-12-20-player-controls.md).
+
+Bei Netzwerkfehlern, Zeitüberschreitung und HTTP 500/502/503/504 versucht der Player, die HLS-Playlist oder das betroffene Segment nach einer und zwei Sekunden erneut abzurufen. Stopp bricht die Wiederholungen ab. Bei längeren Ausfällen kann die Wiedergabe weiterhin abbrechen.
+
+Der Client fordert nur eigene Jellyfin-Pfade mit Authorization-Header an und übernimmt keine URLs mit Zugangsdaten aus der Serverantwort. Siehe [Player-Plan](docs/plans/2026-12-20-player.md).
+
+Optionaler Decodertest nach `nix build path:.`: `node tests/playback.mjs` mit FFmpeg (libx264) und Chrome bzw. Chromium mit H.264/AAC-Unterstützung (`CHROME` kann den Browserpfad vorgeben). Der Test prüft die stummgeschaltete Wiedergabe mit synthetischen 1920×1080-Video- und Audiospuren, lokalem Loopback-Server und temporärem Profil. Er prüft echte MSE-Wiedergabe, nicht die Jellyfin-Installation, Tonausgabe oder den Panasonic-Decoder.
+
+## Rollout-CLI
+
+Im Projektverzeichnis mit Nix und aktivierten Flakes starten. **Alle lokalen Befehle funktionieren ohne Verbindung zum TV.**
+
+| Befehl | Funktion |
+| --- | --- |
+| `./tv --help` | Bedienung anzeigen |
+| `./tv check` | Nix-Tests einschließlich simuliertem Rollout, ZIP-Pfad im Nix-Store, Version, Größe und SHA-256 |
+| `./tv preview` | Lokale Vorschau in der isolierten VM ohne Netzwerk |
+| `./tv smoke` | Automatisierter Firefox-45-Test in der VM, separat vom schnellen Check |
+
+**Update der vorhandenen App** (erst nach Freigabe am Gerät): Nur im vertrauenswürdigen LAN, keine parallele WebIDE-Sitzung, keine Portfreigabe. Die Debugger-Verbindung ist unverschlüsselt; IP und Laufzeitmerkmale sind keine kryptografische Geräteidentität. Devtools nur für den Vorgang aktivieren. Vor einem Update laufende Wiedergabe beenden.
+
+1. `./tv connect 192.168.178.63` öffnet im Terminal genau eine Verbindung zum vorgesehenen TV. Eigene Anfrage am TV innerhalb von 30 Sekunden bestätigen. Es gibt keinen automatischen Wiederaufbau.
+2. Am Prompt `tv>` zeigt `status` Version und Laufstatus der bekannten App. `deploy --dry-run` prüft zusätzlich Paket, App-ID und Versionswechsel, ohne etwas hochzuladen, zu stoppen oder zu installieren.
+3. `deploy` wiederholt die Prüfung. Erst die angezeigte Bestätigung (z. B. `UPDATE 0.5.0`) erlaubt den Upload; jede andere Antwort bricht ihn ab. Nur echte Versionssprünge nach oben sind erlaubt. Die CLI schließt nach dem Upload ggf. die alte App, aktualisiert dieselbe UUID und prüft das installierte Manifest sowie die Liste laufender Apps. Das bestätigt weder Bild noch Ton. Nach dem Wechsel von 0.3.0 erneut anmelden.
+4. `quit` beendet die Sitzung. Debugging am TV wieder deaktivieren, erst danach anmelden. `help` zeigt die Sitzungsbefehle.
+
+Die CLI arbeitet mit dem Nix-Snapshot vom Aufruf, einschließlich noch nicht eingecheckter App-Dateien. Änderungen danach benötigen einen neuen Aufruf. Vor einem neuen Release die Version in `app/manifest.webapp` und `app/api.js` gemeinsam erhöhen. Kein beliebiges ZIP, kein `--force`, keine Erstinstallation oder Deinstallation. Bei Fehlern endet die Sitzung. **Falls die Installation nicht bestätigt wurde, nicht blind wiederholen:** Erst am Gerät bzw. über eine bewusst neu geöffnete Sitzung mit `status` die Version prüfen. Bei bestätigter Installation ohne Start die App manuell öffnen. Kein automatischer Rollback, keine Garantie für Datenerhalt.
+
+[Plan](docs/plans/2026-12-20-tv-rollout.md) · [Testprotokoll und Grenzen](docs/journal/2026-12-20-tv-rollout.md)
 
 ## Bauen und prüfen
 
@@ -19,7 +62,7 @@ Die Flake bietet auch Linux-Ausgaben an; deren Auswertung ist kein Laufzeittest.
 
 - `nix develop` stellt Node für die lokalen Tests bereit.
 - `nix build` erzeugt `result/app/` und `result/application.zip`. Der Launcher öffnet den Jellyfin-Client; der Offline-Gerätetest liegt unter `/index.html`.
-- `nix flake check` prüft ZIP und Icons, beide Oberflächen, ES5-Steuerung, XHR/Auth-Fehlerfälle und die lokale Testdatei mit FFmpeg.
+- `nix flake check` prüft ZIP und Icons, beide Oberflächen, ES5-Steuerung, XHR/Auth-Fehlerfälle, Token-Wiederherstellung und Abmeldung sowie die lokale Testdatei mit FFmpeg.
 - `nix build --rebuild --no-link` vergleicht den App-Build mit dem vorhandenen Ergebnis.
 - `nix run .#webide -- --smoke` startet eine x86-64-Linux-VM ohne TV.
   Sie prüft die Weiterleitung per Echo, nicht den Firefox-Debugger auf dem TV.
@@ -31,9 +74,19 @@ Die Flake bietet auch Linux-Ausgaben an; deren Auswertung ist kein Laufzeittest.
 - `nix run path:.#webide -- --smoke` prüft im echten Firefox 45 Kontrollgrößen, Formularabstände, Footer-Überlappungen, sichtbare Labels, Pfeilnavigation, OK, synthetischen Login, Bibliothekskarten und Zurück. Alle Serverantworten dieses UI-Tests sind lokale Fixtures. Keine TV-IP und kein echter Server werden verwendet. Die Vorschau-Startargumente werden zusätzlich im Launcher-Test geprüft.
 - `nix flake check path:.` schließt auch noch nicht Git-erfasste neue Quelldateien ein; ein separater temporärer Git-Checkout ist nicht nötig.
 
-Pfeiltasten wählen Felder aus (türkis), ohne das native Eingabefeld zu fokussieren. **OK** beginnt die Bearbeitung (gelb). Jetzt gehören Pfeiltasten und Backspace der Texteingabe. OK oder Zurück beendet die Bearbeitung, ohne das Formular abzusenden. Auch nach Fokusverlust beim Schließen der Tastatur bleibt das Feld ausgewählt. Das gilt für Serveradresse, Benutzername, Passwort und Suche. Lokal mit simulierten Tasten geprüft; das Verhalten der Panasonic-Tastatur ist noch offen.
+Die Oberfläche ist horizontal zentriert: schmale Verbindungsspalte, breitere Bibliotheksfläche und mittige Detailaktionen. Schrift, Karten und Abstände passen sich an Breite und Höhe an; auf kleinen Ansichten wird gescrollt statt verkleinert. Fokusziele bleiben mindestens 44 Pixel hoch. Geprüfte Layouts: 640×360, 960×540, 1280×720, 1920×1080, 3840×2160 sowie 1920×585 mit TV-Tastatur.
+
+Pfeiltasten wählen Felder aus (helle türkise Fläche, dunkle Schrift und weißer Rahmen), ohne das native Eingabefeld zu fokussieren. **OK** beginnt die Bearbeitung (gelb). Jetzt gehören Pfeiltasten und Backspace der Texteingabe. OK oder Zurück beendet die Bearbeitung, ohne das Formular abzusenden. Auch nach Fokusverlust beim Schließen der Tastatur bleibt das Feld ausgewählt. Das gilt für Serveradresse, Benutzername, Passwort und Suche. Lokal mit simulierten Tasten geprüft; das Verhalten der Panasonic-Tastatur ist noch offen.
 
 **Testgrenze:** Firefox 45 auf Linux ist kein Emulator der TV-Firmware mit Gecko 34. Die lokalen Tests reduzieren TV-Rückfragen, ersetzen aber nicht die spätere gemeinsame Abnahme. Bis dahin keine erneuten TV-Aufrufe oder Updates.
+
+## Dauerhaft angemeldet bleiben
+
+Nach erfolgreicher Anmeldung speichert die App unter `jellyfin.config` die HTTPS-Serveradresse und den Jellyfin-Token in `localStorage`. **Der Token liegt unverschlüsselt im App-Profil.** Das Passwort und das Quick-Connect-Geheimnis werden nicht gespeichert. Dies ist eine ausdrücklich freigegebene Abwägung für diesen TV, kein nachgewiesener sicherer Speicher. Wer den Token ausliest, kann die Berechtigungen dieses Benutzers nutzen; ein eigenes TV-Konto ohne Administratorrechte begrenzt das Risiko.
+
+Beim nächsten Start prüft die App den Token über `GET /Users/Me`, bevor sie die Bibliothek öffnet. Bei Netzwerk-, Proxy- oder Serverfehlern bleibt er gespeichert; **Erneut versuchen** wiederholt die Prüfung. HTTP 401/403 entfernt die lokale Anmeldung und fordert eine neue an. **Abmelden** entfernt den Token zuerst lokal und versucht anschließend, die Serversitzung zu beenden; eine nicht bestätigte Serverabmeldung wird angezeigt. Ein erfolgreicher Verbindungstest zu einer anderen Adresse entfernt den bisherigen Token. Ein Test derselben Adresse erhält ihn.
+
+Die bisherige 0.3.0-Anmeldung existiert nur im Arbeitsspeicher: Nach dem ersten Update auf diese Fassung ist deshalb einmalig eine neue Anmeldung nötig. Künftige Starts können sie wiederverwenden. Der Erhalt der App-Daten über ein echtes Panasonic-Update, Neustart oder Stromausfall ist noch nicht geprüft. Nicht deinstallieren oder die App-ID wechseln, wenn Daten erhalten bleiben sollen.
 
 ## Quick Connect (0.3.0, lokal getestet)
 
@@ -41,7 +94,7 @@ Pfeiltasten wählen Felder aus (türkis), ohne das native Eingabefeld zu fokussi
 2. Auf einem dort bereits angemeldeten Gerät im Jellyfin-Profil **Quick Connect** öffnen, den sechsstelligen TV-Code eintragen und die Gerätefreigabe bestätigen.
 3. Am TV **Ich habe den Code bestätigt** wählen. Falls die Freigabe noch aussteht, nach der Bestätigung erneut drücken. **Abbrechen** oder Zurück beendet den lokalen Vorgang. Nach zehn Minuten einen neuen Code anfordern.
 
-Die manuelle Bestätigung vermeidet die Statusabfrage mit einem Geheimnis in der URL. Nur der Code wird angezeigt. Der Client übermittelt das temporäre Geheimnis im POST-Body und speichert nur die Serveradresse. Der Server muss vom TV aus erreichbar sein; Quick Connect löst keine TLS- oder CORS-Probleme. Keine echten Anmeldungen im alten Firefox oder bei aktiver Debugging-Sitzung.
+Die manuelle Bestätigung vermeidet die Statusabfrage mit einem Geheimnis in der URL. Nur der Code wird angezeigt. Der Client übermittelt das temporäre Geheimnis im POST-Body. Nach der Freigabe speichert er Serveradresse und Anmeldetoken wie oben beschrieben, nicht den Kopplungscode oder das Geheimnis. Der Server muss vom TV aus erreichbar sein; Quick Connect löst keine TLS- oder CORS-Probleme. Keine echten Anmeldungen im alten Firefox oder bei aktiver Debugging-Sitzung.
 
 ## WebIDE und Installation
 
@@ -89,6 +142,7 @@ Das Update derselben App-ID wurde über die bereits aktive Debugging-Verbindung 
 | Darstellung | Vollbild ohne Browserleisten; keine abgeschnittenen Zeilen |
 | Eingabe | Pfeile verschieben den Fokus, OK aktiviert; `key` und `keyCode` für Medien- und Zurück-Tasten notieren |
 | Video | Lautstärke zuerst reduzieren. OK startet/pausiert das Testbild mit leisem 440-Hz-Ton. +2 s und Anfang prüfen. H.264 Constrained Baseline 3.0, 640×360/25, AAC-LC |
+| IndexedDB | Der Offline-Gerätetest schreibt einen Testwert in eine separate Datenbank, liest ihn nach Abschluss der Schreibtransaktion und löscht die Datenbank. „OK“ bestätigt diese drei Schritte, nicht Quota, Verschlüsselung oder Datenerhalt nach einem Neustart. |
 | Fähigkeiten | Diagnosefeld fotografieren. „–“ = keine Zusage, „?“ = nicht ermittelbar. Angaben von `canPlayType` und MSE sind keine Dekodiernachweise. Pfeilfunktionen werden in einem getrennten Skript getestet. |
 | Persistenz | WebIDE trennen, App schließen und aus dem Launcher erneut öffnen. Devtools am TV abschalten, erneut testen, dann nach einem Neustart wiederholen. Status getrennt notieren. |
 

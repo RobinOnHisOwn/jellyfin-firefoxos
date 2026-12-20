@@ -7,6 +7,9 @@
   var activeRequest = null;
   var quickExpiry = null;
   var player = null;
+  var playback;
+  var images = [];
+  var searchTimer;
 
   function text(id, value) { var node = document.getElementById(id); if (node) node.textContent = value; }
   function fail(error) { text('message', error && error.message ? error.message : 'Unbekannter Fehler'); }
@@ -18,7 +21,90 @@
     try { return JSON.parse(window.localStorage.getItem(key) || 'null'); }
     catch (e) { return null; }
   }
-  function config() { return load(configKey) || { server: '' }; }
+  function config() {
+    var c = load(configKey);
+    return c && typeof c.server === 'string' ? c : { server: '' };
+  }
+  function forget(server) {
+    if (save(configKey, { server: server })) return true;
+    try { window.localStorage.removeItem(configKey); return true; }
+    catch (e) { return false; }
+  }
+  function useSession(candidate) {
+    api = candidate;
+    var saved = load('jellyfin.playback');
+    if (!saved || saved.server !== api.base || saved.userId !== api.user.Id) saved = {};
+    playback = {
+      height: saved.height === 720 ? 720 : 1080,
+      rate: [0.5, 0.75, 1, 1.25, 1.5, 2].indexOf(saved.rate) >= 0 ? saved.rate : 1,
+      zoom: [1.25, 1.5].indexOf(saved.zoom) >= 0 ? saved.zoom : 1,
+      after: ['Wiederholen', 'Nächste Folge'].indexOf(saved.after) >= 0 ? saved.after : 'Stopp',
+      muted: false
+    };
+    home();
+  }
+  function rememberPlayback() {
+    return save('jellyfin.playback', {
+      server: api.base, userId: api.user.Id, height: playback.height,
+      rate: playback.rate, zoom: playback.zoom, after: playback.after
+    });
+  }
+  function restore() {
+    var c = config();
+    if (c.token === undefined) { settings(); return; }
+    var candidate;
+    try {
+      candidate = new window.Jellyfin(c.server, 'panasonic-tx-55exw584-firefoxos');
+      if (!/^https:\/\//i.test(candidate.base) || candidate.base !== c.server ||
+          typeof c.token !== 'string' || !/^[a-z0-9._~-]{1,4096}$/i.test(c.token)) throw new Error();
+    } catch (e) {
+      var removed = forget(c.server);
+      settings();
+      text('message', removed ? 'Gespeicherte Anmeldung ungültig. Bitte neu anmelden.' : 'Gespeicherte Anmeldung ungültig; Speicher kann nicht gelöscht werden.');
+      return;
+    }
+    var content = clear('Anmeldung prüfen', settings);
+    content.className = 'content connection';
+    var current = generation;
+    var retry = node('button', 'button', 'Erneut versuchen', restore);
+    retry.disabled = true;
+    content.appendChild(retry);
+    content.appendChild(node('button', 'button', 'Abmelden', signOut));
+    content.appendChild(node('button', 'button', 'Andere Anmeldung', settings));
+    text('message', 'Gespeicherte Anmeldung wird geprüft …');
+    activeRequest = candidate.restore(c.token, function (error) {
+      if (current !== generation) return;
+      if (!error) { useSession(candidate); return; }
+      if (error.status === 401 || error.status === 403) {
+        var cleared = forget(c.server);
+        settings();
+        text('message', cleared ? 'Anmeldung abgelaufen oder widerrufen. Bitte neu anmelden.' : 'Anmeldung ungültig; Speicher kann nicht gelöscht werden.');
+        return;
+      }
+      // A network/proxy failure is not proof that the token has been revoked.
+      retry.disabled = false;
+      fail(error);
+      retry.focus();
+    });
+  }
+  function signOut() {
+    var c = config(), client = api;
+    if ((!client || !client.token) && typeof c.token === 'string') {
+      try {
+        client = new window.Jellyfin(c.server, 'panasonic-tx-55exw584-firefoxos');
+        client.token = c.token;
+      } catch (e) { client = null; }
+    }
+    var removed = forget(c.server);
+    api = null;
+    settings();
+    var current = generation;
+    if (!removed) text('message', 'Lokale Anmeldung konnte nicht aus dem Speicher gelöscht werden.');
+    if (client && client.token) client.logout(function (error) {
+      if (current !== generation || !removed) return;
+      if (error) text('message', 'Lokal abgemeldet. Serverabmeldung nicht bestätigt.');
+    });
+  }
   function ensureApi() {
     var settings = config();
     if (!api || api.base !== settings.server) api = new window.Jellyfin(settings.server, 'panasonic-tx-55exw584-firefoxos');
@@ -61,6 +147,8 @@
   });
   function clear(title, back) {
     generation++;
+    clearImages();
+    window.clearTimeout(searchTimer);
     lastField = null;
     if (quickExpiry !== null) { window.clearTimeout(quickExpiry); quickExpiry = null; }
     if (activeRequest && activeRequest.abort) activeRequest.abort();
@@ -82,7 +170,8 @@
   function settings(address) {
     var c = config(); var content = clear('Server verbinden', home);
     var current = generation;
-    content.appendChild(node('p', 'loginHint', 'Nur die Serveradresse wird gespeichert. Anmeldung per Quick Connect oder Passwort.'));
+    content.className = 'content connection';
+    content.appendChild(node('p', 'loginHint', 'Angemeldet bleiben: Der Token wird unverschlüsselt auf diesem TV gespeichert, nie das Passwort. Abmelden löscht ihn.'));
     var diagnostics = node('button', 'button', 'Offline-Gerätetest');
     diagnostics.onclick = function () { window.location.href = '/index.html'; };
     var form = node('form', 'settings');
@@ -112,19 +201,24 @@
       try { base = window.Jellyfin.normalize(url.value); }
       catch (e) { fail(e); return; }
       var test = new window.Jellyfin(base, 'panasonic-tx-55exw584-firefoxos');
+      if (activeRequest) activeRequest.abort();
       text('message', 'Prüfe Verbindung …'); activeRequest = test.publicInfo(function (error, info) {
         if (current !== generation) return;
         if (error) { fail(error); return; }
-        if (!save(configKey, { server: base })) { fail(new Error('Speicher nicht verfügbar.')); return; }
-        api = test; text('message', (info.ProductName || 'Jellyfin') + ' ' + (info.Version || '') + ' erreichbar.');
+        var same = config().server === base;
+        if (!same && !forget(base)) { fail(new Error('Serverwechsel nicht gespeichert; Speicher nicht verfügbar.')); return; }
+        if (!same || !api) api = test;
+        text('message', (info.ProductName || 'Jellyfin') + ' ' + (info.Version || '') + ' erreichbar.');
       });
     };
     form.onsubmit = function (event) {
       event.preventDefault(); var base;
       try { base = window.Jellyfin.normalize(url.value); } catch (e) { fail(e); return false; }
       var candidate = new window.Jellyfin(base, 'panasonic-tx-55exw584-firefoxos');
-      text('message', 'Anmeldung …'); activeRequest = candidate.login(user.value, password.value, function (error) {
-        password.value = '';
+      var username = user.value, secret = password.value;
+      password.value = '';
+      if (activeRequest) activeRequest.abort();
+      text('message', 'Anmeldung …'); activeRequest = candidate.login(username, secret, function (error) {
         if (current !== generation) return;
         if (error) { fail(error); return; }
         signedIn(candidate);
@@ -133,16 +227,17 @@
     serverField.focus();
   }
   function signedIn(candidate) {
-    if (!save(configKey, { server: candidate.base })) {
-      candidate.token = ''; candidate.user = null;
-      fail(new Error('Serveradresse kann nicht gespeichert werden.')); return;
+    if (!save(configKey, { server: candidate.base, token: candidate.token })) {
+      candidate.logout(function () {});
+      fail(new Error('Anmeldung kann nicht gespeichert werden. Speicher prüfen und erneut anmelden.'));
+      return;
     }
-    api = candidate;
-    home();
+    useSession(candidate);
   }
   function quickConnect(base) {
     function back() { settings(base); }
     var content = clear('Quick Connect', back);
+    content.className = 'content connection';
     var current = generation;
     var client = new window.Jellyfin(base, 'panasonic-tx-55exw584-firefoxos');
     var cancel = node('button', 'button', 'Abbrechen'); cancel.onclick = back;
@@ -184,17 +279,35 @@
     if (!client.token || !client.user) { settings(); return; }
     var current = generation; callback(client, current);
   }
-  function image(item, width) {
-    if (!api || !item || !item.Id || !item.ImageTags || !item.ImageTags.Primary) return '';
-    return api.base + '/Items/' + encodeURIComponent(item.Id) + '/Images/Primary?maxWidth=' + width +
-      '&tag=' + encodeURIComponent(item.ImageTags.Primary);
+  function clearImages() {
+    images.forEach(function (image) {
+      image.closed = true;
+      if (image.xhr) image.xhr.abort();
+      if (image.url) window.URL.revokeObjectURL(image.url);
+    });
+    images = [];
+  }
+  function image(item, width, show) {
+    var tag = item.ImageTags && item.ImageTags.Primary;
+    if (!tag || !/^[a-z0-9_-]+$/i.test(item.Id || '') || !window.URL || !window.URL.createObjectURL) return;
+    var image = {};
+    images.push(image);
+    image.xhr = api.request('GET', '/Items/' + item.Id + '/Images/Primary',
+      { maxWidth: width, maxHeight: width * 1.5, tag: tag }, null, function (error, blob) {
+        image.xhr = null;
+        if (image.closed || error || !blob || !blob.size || !/^image\/(jpeg|png|webp|gif)$/i.test(blob.type)) return;
+        try { image.url = window.URL.createObjectURL(blob); }
+        catch (e) { return; }
+        show(image.url);
+      }, false, 'blob');
   }
   function card(item, label, action) {
     var button = node('button', 'card'); button.type = 'button';
-    var source = image(item, 400);
-    if (source) {
-      var poster = node('img'); poster.src = source; poster.alt = '';
-      poster.onerror = function () { this.style.display = 'none'; }; button.appendChild(poster);
+    if (item.ImageTags && item.ImageTags.Primary) {
+      var poster = node('img'); poster.alt = ''; poster.style.display = 'none';
+      poster.onload = function () { this.style.display = 'block'; };
+      button.appendChild(poster);
+      image(item, 400, function (url) { poster.src = url; });
     }
     button.appendChild(node('strong', 'cardtitle', item.Name || 'Ohne Titel'));
     button.appendChild(node('span', 'cardmeta', label || item.ProductionYear || item.Type || ''));
@@ -225,41 +338,100 @@
         if (error) { fail(error); return; }
         var views = data && data.Items || [];
         text('message', views.length ? 'Bibliotheken · ' + views.length : 'Noch keine Bibliotheken');
-        rows(content, 'Bibliotheken', views, 'Öffnen', function (view) { browse(view); });
+        rows(content, 'Bibliotheken', views, 'Öffnen', function (view) { catalogue(view); });
       });
       fetchItems(client, current, '/UserItems/Resume', { userId: client.user.Id, limit: 12, fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
         rows(content, 'Weiterschauen', items, 'Weiter', detail);
       });
-      fetchItems(client, current, '/Users/' + encodeURIComponent(client.user.Id) + '/Items', { limit: 12, recursive: true, includeItemTypes: 'Movie,Series', sortBy: 'DateCreated', sortOrder: 'Descending', fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
+      fetchItems(client, current, '/Items', { userId: client.user.Id, limit: 12, recursive: true, includeItemTypes: 'Movie,Series', sortBy: 'DateCreated', sortOrder: 'Descending', fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
         rows(content, 'Zuletzt hinzugefügt', items, '', detail);
       });
-      var search = node('button', 'button', 'Suche'); search.onclick = function () { searchView(); }; content.appendChild(search);
-      var logout = node('button', 'button', 'Benutzer wechseln');
-      logout.onclick = function () { client.logout(function () {}); settings(); };
+      var search = node('button', 'button', 'Suche'); search.onclick = function () { catalogue(); }; content.appendChild(search);
+      var logout = node('button', 'button', 'Abmelden', signOut);
       content.appendChild(logout);
     });
   }
-  function browse(view) {
-    authenticated(function (client, current) {
-      var content = clear(view.Name, home);
-      current = generation;
-      var types = view.CollectionType === 'tvshows' ? 'Series' : view.CollectionType === 'movies' ? 'Movie' : 'Movie,Series';
+  function catalogue(view, offset, selected, query) {
+    var client = api, field, searchField;
+    var content = clear(view ? view.Name : 'Suche', home);
+    if (!view) {
+      field = node('input'); field.type = 'search'; field.setAttribute('aria-label', 'Filme und Serien suchen');
+      field.placeholder = 'Filme und Serien suchen';
+      field.value = query || '';
+      searchField = selectable(field, field.placeholder); content.appendChild(searchField);
+    }
+    var current = generation, sequence = 0, limit = 24;
+    var results = node('section', 'results');
+    content.appendChild(results);
+    function page(offset, focusId) {
+      var request = ++sequence;
+      if (activeRequest) activeRequest.abort();
+      var params = { userId: client.user.Id, recursive: true, fields: 'PrimaryImageAspectRatio,Overview',
+        startIndex: offset, limit: limit, enableTotalRecordCount: true };
+      if (field) {
+        params.searchTerm = field.value.replace(/[\\%]/g, '');
+        params.includeItemTypes = 'Movie,Series,Episode';
+        if (params.searchTerm.length < 2) return;
+      } else {
+        params.parentId = view.Id;
+        params.includeItemTypes = view.CollectionType === 'tvshows' ? 'Series' : view.CollectionType === 'movies' ? 'Movie' : 'Movie,Series';
+        params.sortBy = 'SortName'; params.sortOrder = 'Ascending';
+      }
       text('message', 'Inhalte werden geladen …');
-      activeRequest = fetchItems(client, current, '/Users/' + encodeURIComponent(client.user.Id) + '/Items', { parentId: view.Id, recursive: true, includeItemTypes: types, sortBy: 'SortName', sortOrder: 'Ascending', limit: 100, fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
-        text('message', items.length ? items.length + ' Titel' : 'Keine Titel');
-        rows(content, view.Name, items, '', detail);
+      activeRequest = client.get('/Items', params, function (error, data) {
+        if (current !== generation || request !== sequence) return;
+        if (error) { fail(error); return; }
+        if (!data || !Array.isArray(data.Items)) { text('message', 'Keine gültige Titelliste.'); return; }
+        clearImages();
+        results.innerHTML = '';
+        results.scrollLeft = 0;
+        var items = data.Items, end = offset + items.length, total = data.TotalRecordCount;
+        var known = typeof total === 'number' && total >= end;
+        text('message', items.length ? (offset + 1) + '–' + end + (known ? ' von ' + total : '') : 'Keine Titel');
+        var previous, first;
+        if (offset > 0) {
+          previous = node('button', 'button', 'Vorherige Seite', function () { page(Math.max(0, offset - limit)); });
+          results.appendChild(previous);
+        }
+        items.forEach(function (item) {
+          var entry = card(item, '', function () {
+            detail(item, function () { catalogue(view, offset, item.Id, params.searchTerm); });
+          });
+          results.appendChild(entry);
+          if (!first || item.Id === focusId) first = entry;
+        });
+        if (items.length && (known ? end < total : items.length === limit)) {
+          results.appendChild(node('button', 'button', 'Nächste Seite', function () { page(end); }));
+        }
+        if ((!field || document.activeElement !== field && document.activeElement !== field.parentNode) && (first || previous)) {
+          (first || previous).focus();
+        }
       });
+    }
+    if (view || query) page(offset || 0, selected);
+    if (!field) return;
+    if (!query) searchField.focus();
+    field.addEventListener('input', function () {
+      sequence++;
+      window.clearTimeout(searchTimer);
+      if (activeRequest) activeRequest.abort();
+      clearImages();
+      results.innerHTML = '';
+      text('message', '');
+      searchTimer = window.setTimeout(function () { if (current === generation) page(0); }, 350);
     });
   }
-  function detail(item) {
+  function detail(item, back) {
     authenticated(function (client, current) {
-      var content = clear(item.Name, home);
+      var content = clear(item.Name, back || home);
+      content.className = 'content detail';
       current = generation;
       var body = item.Overview ? item.Overview.replace(/<[^>]*>/g, ' ') : '';
       content.appendChild(node('p', 'overview', body));
       content.appendChild(node('p', 'cardmeta', [item.ProductionYear, item.CommunityRating ? '★ ' + item.CommunityRating : '', item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600000000) + ' min' : ''].filter(Boolean).join(' · ')));
-      var imageUrl = image(item, 1000);
-      if (imageUrl) content.style.backgroundImage = 'linear-gradient(90deg,#0b1020 15%,rgba(11,16,32,.65)),url("' + imageUrl.replace(/"/g, '') + '")';
+      image(item, 1000, function (url) {
+        content.style.backgroundImage = 'linear-gradient(90deg,#0b1020 15%,rgba(11,16,32,.65)),url("' + url + '")';
+      });
       if (item.Type === 'Series') {
         activeRequest = fetchItems(client, current, '/Shows/' + encodeURIComponent(item.Id) + '/Seasons', { userId: client.user.Id }, function (seasons) {
           rows(content, 'Staffeln', seasons, '', episodes);
@@ -277,27 +449,34 @@
           restart.onclick = function () { launch(client, item, 0); };
           content.appendChild(restart);
         }
+        var quality = node('button', 'button', 'Qualität: ' + playback.height + 'p');
+        quality.id = 'quality';
+        quality.onclick = function () {
+          playback.height = playback.height === 1080 ? 720 : 1080;
+          quality.textContent = 'Qualität: ' + playback.height + 'p';
+          if (!rememberPlayback()) text('message', 'Einstellung gilt nur bis zum Neustart.');
+        };
+        content.appendChild(quality);
         play.focus();
       }
     });
   }
-  function launch(client, item, start) {
+  function launch(client, item, start, selection) {
     if (player) return;
     generation++;
+    clearImages();
     root.innerHTML = '';
     var screen = node('div', 'player');
-    var video = node('video');
-    var controls = node('div', 'controls');
-    var status = node('strong');
-    controls.appendChild(status);
-    controls.appendChild(node('span', '', 'OK: Pause / Weiter  ·  ← / →: 10 s  ·  Zurück: Beenden'));
-    screen.appendChild(video); screen.appendChild(controls); root.appendChild(screen);
-    screen.tabIndex = -1; screen.focus();
-    player = window.JellyfinPlayer(client, item, start, video, status, function (error) {
+    root.appendChild(screen);
+    player = window.TVControls(client, item, start, screen, node, playback, selection || {}, function (error, transition) {
       player = null;
-      detail(item);
+      if (!error && transition) {
+        launch(client, transition.item, transition.start, transition.selection);
+        return;
+      }
+      detail(item, root._back);
       if (error) text('message', error);
-    });
+    }, rememberPlayback);
     player.open();
   }
   window.addEventListener('pagehide', function () { if (player) player.stop(); });
@@ -307,28 +486,6 @@
       fetchItems(client, current, '/Shows/' + encodeURIComponent(season.SeriesId) + '/Episodes', { userId: client.user.Id, seasonId: season.Id, fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
         rows(content, 'Episoden · ' + season.Name, items, '', detail);
       });
-    });
-  }
-  function searchView() {
-    authenticated(function (client) {
-      var content = clear('Suche', home);
-      var current = generation;
-      var field = node('input'); field.type = 'search'; field.setAttribute('aria-label', 'Filme und Serien suchen');
-      field.placeholder = 'Filme und Serien suchen';
-      var searchField = selectable(field, field.placeholder); content.appendChild(searchField);
-      var results = node('div', 'results'); content.appendChild(results);
-      var timer = null;
-      field.addEventListener('input', function () {
-        window.clearTimeout(timer); timer = window.setTimeout(function () {
-          var value = field.value.replace(/[\\%]/g, '');
-          if (value.length < 2) { results.innerHTML = ''; return; }
-          activeRequest = client.get('/Users/' + encodeURIComponent(client.user.Id) + '/Items', { searchTerm: value, recursive: true, includeItemTypes: 'Movie,Series,Episode', limit: 50, fields: 'PrimaryImageAspectRatio,Overview' }, function (error, data) {
-            if (error) { fail(error); return; }
-            results.innerHTML = '';
-            (data.Items || []).forEach(function (item) { results.appendChild(card(item, '', detail)); });
-          });
-        }, 350);
-      }); searchField.focus();
     });
   }
   function moveFocus(direction) {
@@ -343,6 +500,8 @@
       var candidate = controls[i];
       var box = candidate.getBoundingClientRect();
       if (candidate.disabled || !box.width || !box.height) continue;
+      if (horizontal && active && active.parentNode &&
+          /^(row|results)$/.test(active.parentNode.className) && candidate.parentNode !== active.parentNode) continue;
       if (!first) first = candidate;
       if (candidate === active) { found = true; continue; }
       if (!origin) continue;
@@ -357,6 +516,29 @@
     if (!found) best = first;
     if (best) best.focus();
   }
+  // Keep the entire selection ring visible inside media rails and the viewport.
+  document.addEventListener('focus', function (event) {
+    var active = event.target;
+    if (!active.getBoundingClientRect) return;
+    var box = active.getBoundingClientRect();
+    var parent = active.parentNode;
+    while (parent && parent !== root) {
+      if (/^(row|results|playerMenu)$/.test(parent.className)) {
+        var area = parent.getBoundingClientRect();
+        if (box.left < area.left + 8) parent.scrollLeft -= area.left + 8 - box.left;
+        if (box.right > area.right - 8) parent.scrollLeft += box.right - area.right + 8;
+        if (parent.className === 'playerMenu') {
+          if (box.top < area.top + 8) parent.scrollTop -= area.top + 8 - box.top;
+          if (box.bottom > area.bottom - 8) parent.scrollTop += box.bottom - area.bottom + 8;
+          return;
+        }
+      }
+      parent = parent.parentNode;
+    }
+    box = active.getBoundingClientRect();
+    if (box.top < 12) window.scrollBy(0, box.top - 12);
+    else if (box.bottom > window.innerHeight - 12) window.scrollBy(0, box.bottom - window.innerHeight + 12);
+  }, true);
   var directions = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'];
   document.addEventListener('keydown', function (event) {
     var key = event.key; var code = event.keyCode;
@@ -389,5 +571,5 @@
     }
   });
   window.JellyfinClient = { showSettings: settings, showHome: home };
-  settings();
+  restore();
 }());

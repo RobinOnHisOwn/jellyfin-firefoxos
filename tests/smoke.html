@@ -1,9 +1,23 @@
 <!-- Appended to a disposable copy only. Never packaged for the TV. -->
 <script>
-(function () {
+(function smoke(deadline) {
   if (window !== window.top) return;
+  // Gecko can select the field before Openbox activates this new window.
+  if (document.getElementById('server') && !document.hasFocus()) {
+    if (Date.now() >= deadline) { document.title = 'SMOKE_ERROR client window not focused'; return; }
+    document.title = 'SMOKE_WAIT_FOCUS';
+    setTimeout(function () { smoke(deadline); }, 100);
+    return;
+  }
   window.onerror = function (message) { document.title = 'SMOKE_ERROR ' + message; };
   function check(condition, message) { if (!condition) throw new Error(message); }
+  function selected(element) {
+    var style = window.getComputedStyle(element);
+    var bg = style.backgroundColor.match(/\d+/g);
+    var fg = style.color.match(/\d+/g);
+    check(+bg[1] > 180 && +fg[1] < 80 && parseFloat(style.outlineWidth) >= 3, 'clear selection on ' + (element.id || element.className || element.tagName) +
+      ' windowFocus=' + document.hasFocus() + ' bg=' + style.backgroundColor + ' fg=' + style.color + ' outline=' + style.outlineWidth);
+  }
   function press(key) {
     var event = new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true });
     document.activeElement.dispatchEvent(event);
@@ -13,7 +27,15 @@
       press('ArrowRight');
       check(document.activeElement.id === 'skip', 'probe focus');
       check(document.getElementById('details').textContent.indexOf('MSE:') !== -1, 'probe diagnostics');
-      document.title = 'PROBE_OK';
+      var attempts = 0;
+      var timer = setInterval(function () {
+        var result = document.getElementById('details').textContent;
+        if (result.indexOf('IndexedDB: OK') !== -1) {
+          clearInterval(timer); document.title = 'PROBE_OK';
+        } else if (++attempts > 50) {
+          clearInterval(timer); document.title = 'SMOKE_ERROR ' + result.split('IndexedDB: ').pop();
+        }
+      }, 100);
       return;
     }
     var server = document.getElementById('server');
@@ -22,6 +44,7 @@
     var form = server.form;
     var buttons = form.querySelectorAll('button');
     check(document.activeElement === server.parentNode && server.parentNode.className === 'field', 'initial selection without keyboard');
+    selected(server);
     var inputFocusCount = 0;
     form.addEventListener('focus', function (event) { if (event.target.tagName === 'INPUT') inputFocusCount++; }, true);
     check(password.type === 'password', 'masked password');
@@ -43,6 +66,7 @@
     press('ArrowUp'); check(document.activeElement === user.parentNode, 'up to username');
     check(inputFocusCount === 0, 'navigation does not focus native inputs');
     press('Enter'); check(document.activeElement === user, 'OK begins editing');
+    check(window.getComputedStyle(user).outlineColor !== window.getComputedStyle(password).outlineColor, 'editing state');
     user.value = 'demo'; press('ArrowLeft'); check(document.activeElement === user, 'left preserves text editing');
     press('Enter'); check(document.activeElement === user.parentNode, 'Done stays on username');
     press('ArrowDown'); press('Enter'); check(document.activeElement === password, 'edit password');
@@ -58,7 +82,7 @@
       this.send = function () { requests.push(this); };
     };
     server.value = 'https://offline.example.test'; password.value = 'synthetic';
-    buttons[2].focus(); press('Enter');
+    buttons[2].focus(); selected(buttons[2]); press('Enter');
     check(requests.length === 1, 'OK submits login once');
     var login = requests.shift();
     login.status = 200;
@@ -73,6 +97,27 @@
     check(cards.length === 2, 'offline library cards');
     cards[0].focus(); press('ArrowRight'); check(document.activeElement === cards[1], 'right to next card');
     press('ArrowLeft'); check(document.activeElement === cards[0], 'left to previous card');
+    selected(cards[0]);
+    var rail = cards[0].parentNode;
+    for (var c = 0; c < 10; c++) rail.appendChild(cards[1].cloneNode(true));
+    for (c = 0; c < 11; c++) press('ArrowRight');
+    check(document.activeElement === rail.lastChild, 'right stays in the media row');
+    var edge = rail.lastChild.getBoundingClientRect();
+    check(edge.right <= rail.getBoundingClientRect().right - 5, 'card focus ring not clipped');
+    check(edge.bottom <= innerHeight - 5, 'selected card not cut off');
+    press('ArrowRight'); check(document.activeElement === rail.lastChild, 'no diagonal jump at row boundary');
+    cards[0].focus(); press('Enter');
+    var page = requests.pop();
+    var films = [];
+    for (c = 0; c < 24; c++) films.push({Id:'m' + c, Type:'Movie', Name:'Film ' + c});
+    page.status = 200; page.responseText = JSON.stringify({Items:films, TotalRecordCount:25}); page.onload();
+    for (c = 0; c < 24; c++) press('ArrowRight');
+    check(document.activeElement.textContent === 'Nächste Seite', 'next page reachable');
+    press('Enter'); page = requests.pop();
+    check(/startIndex=24/.test(page.url), 'second page offset');
+    page.status = 200; page.responseText = JSON.stringify({Items:[films[0]], TotalRecordCount:25}); page.onload();
+    press('ArrowLeft'); check(document.activeElement.textContent === 'Vorherige Seite', 'previous page reachable');
+    press('Escape');
     press('Escape'); check(document.activeElement === document.getElementById('server').parentNode, 'back to settings');
     requests.length = 0;
     press('ArrowDown'); press('ArrowDown'); press('Enter');
@@ -88,14 +133,27 @@
     check(/Users\/AuthenticateWithQuickConnect$/.test(finish.url), 'Quick Connect exchange');
     finish.status = 200; finish.responseText = login.responseText; finish.onload();
     check(/UserViews/.test(requests[0].url), 'Quick Connect opens catalogue');
-    check(!/synthetic-only|synthetic-ticket|123456/.test(JSON.stringify(localStorage)), 'no saved credentials');
+    var saved = JSON.parse(localStorage.getItem('jellyfin.config'));
+    check(saved.server === 'https://offline.example.test' && saved.token === 'synthetic-only', 'save login token for this server');
+    check(Object.keys(saved).sort().join(',') === 'server,token', 'only server and login token persisted');
+    check(!/synthetic-ticket|123456|synthetic"/.test(JSON.stringify(saved)), 'no saved password or pairing secret');
     var resume = requests[1];
     resume.status = 200;
     resume.responseText = '{"Items":[{"Id":"abc123","Type":"Movie","Name":"Demo"}]}';
     resume.onload();
     document.querySelector('.card').click();
     check(document.activeElement.id === 'play', 'play receives focus');
+    var detail = document.getElementById('content');
+    check(window.getComputedStyle(detail).textAlign === 'center', 'centered detail actions');
+    var heading = document.querySelector('.title');
+    heading.textContent = new Array(90).join('W');
+    check(document.documentElement.scrollWidth <= innerWidth, 'detail long title wraps');
+    heading.textContent = 'Demo';
     check(document.activeElement.getBoundingClientRect().width > 0, 'visible play control');
+    press('ArrowRight'); check(document.activeElement.id === 'quality', 'quality button reachable');
+    press('Enter'); check(/720p/.test(document.activeElement.textContent), 'select 720p');
+    press('Enter'); check(/1080p/.test(document.activeElement.textContent), 'select 1080p');
+    press('ArrowLeft'); check(document.activeElement.id === 'play', 'return to play');
     press('Enter');
     if (document.querySelector('.player video')) {
       check(/PlaybackInfo$/.test(requests[requests.length - 1].url), 'negotiates before playback');
@@ -104,6 +162,27 @@
       check(/MSE/.test(document.getElementById('message').textContent), 'unsupported MSE message');
     }
     check(document.activeElement.id === 'play', 'restore focus after player');
+    // Exercise the real menu DOM even when ESR has no H.264 decoder.
+    var originalPlayer = window.JellyfinPlayer;
+    window.JellyfinPlayer = function (client, item, start, video, status, finish) {
+      return { tracks: {Audio:[],Subtitle:[]}, ready:function () { return true; },
+        open:function () {}, key:function () { finish(); return true; } };
+    };
+    press('Enter'); press('ArrowDown');
+    check(/^Qualität/.test(document.activeElement.textContent), 'player menu focus');
+    press('ArrowRight'); check(/720p/.test(document.activeElement.textContent), 'preview 720p');
+    press('ArrowDown'); check(/^Position/.test(document.activeElement.textContent), 'menu down');
+    press('ArrowUp'); press('ArrowUp');
+    check(document.activeElement.textContent === 'Beenden', 'menu wraps');
+    selected(document.activeElement);
+    var stopBox = document.activeElement.getBoundingClientRect();
+    check(stopBox.top >= 0 && stopBox.bottom <= innerHeight, 'focused menu item visible');
+    press('Escape'); check(document.activeElement.className === 'player', 'close menu only');
+    press('Escape'); check(document.activeElement.id === 'play', 'return to title');
+    check(/1080p/.test(document.getElementById('quality').textContent), 'cancel keeps quality');
+    window.JellyfinPlayer = originalPlayer;
+    // Only synthetic fixture credentials; leave the layout iframe unauthenticated.
+    localStorage.removeItem('jellyfin.config');
     // The TV viewport shrinks to 585px while entering text.
     var frame = document.createElement('iframe');
     frame.style.border = 'none';
@@ -115,6 +194,24 @@
       var footer = doc.querySelector('.help').getBoundingClientRect();
       check(frame.contentWindow.innerHeight === 585, 'short viewport ' + frame.contentWindow.innerHeight);
       check(submit.bottom + 7 < Math.min(585, footer.top), 'short viewport footer overlap');
+      var widths = [640, 960, 1280, 1920, 3840];
+      var heights = [360, 540, 720, 1080, 2160];
+      var previousWidth = 0;
+      var title = doc.querySelector('.title');
+      for (var j = 0; j < widths.length; j++) {
+        frame.width = widths[j]; frame.height = heights[j];
+        frame.getBoundingClientRect();
+        var area = doc.querySelector('.settings').getBoundingClientRect();
+        var login = doc.querySelector('.settings .primary').getBoundingClientRect();
+        check(area.width > previousWidth && area.left >= 8 && area.right <= widths[j] - 8, 'responsive form ' + widths[j]);
+        check(Math.abs((area.left + area.right) / 2 - widths[j] / 2) <= 12, 'centered form ' + widths[j]);
+        previousWidth = area.width;
+        check(login.height >= 44 && (heights[j] < 540 || login.bottom + 5 <= heights[j]), 'login visibility ' + widths[j]);
+        title.textContent = new Array(90).join('W');
+        check(doc.documentElement.scrollWidth <= widths[j], 'long title overflow ' + widths[j]);
+        title.textContent = 'Server verbinden';
+      }
+      frame.width = 1920; frame.height = 585;
       var editor = doc.getElementById('username');
       editor.focus(); editor.blur();
       setTimeout(function () {
@@ -125,5 +222,5 @@
     frame.src = 'client.html?short';
     document.body.appendChild(frame);
   } catch (error) { document.title = 'SMOKE_ERROR ' + error.message; }
-}());
+}(Date.now() + 5000));
 </script>

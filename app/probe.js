@@ -40,6 +40,41 @@
     codec('HLS', 'application/vnd.apple.mpegurl')
   ].join('\n');
 
+  function probeDatabase() {
+    var details = byId('details'), original = details.textContent;
+    var name = 'jellyfin-probe-' + Date.now(), factory, opening;
+    function result(value) { details.textContent = original + '\nIndexedDB: ' + value; }
+    function failed() { result('Fehler'); }
+    function cleanup(db, ok) {
+      db.close();
+      try {
+        var removal = factory.deleteDatabase(name);
+        removal.onsuccess = function () { result(ok ? 'OK (Schreiben, Lesen, Löschen)' : 'Fehler'); };
+        removal.onerror = removal.onblocked = failed;
+      } catch (e) { failed(); }
+    }
+    try {
+      factory = window.indexedDB;
+      if (!factory) { result('nein'); return; }
+      result('prüfe …');
+      opening = factory.open(name, 1);
+      opening.onerror = opening.onblocked = failed;
+      opening.onupgradeneeded = function () {
+        opening.result.createObjectStore('probe').put('ok', 1);
+      };
+      opening.onsuccess = function () {
+        var db = opening.result;
+        try {
+          var transaction = db.transaction('probe', 'readonly');
+          var read = transaction.objectStore('probe').get(1);
+          transaction.oncomplete = function () { cleanup(db, read.result === 'ok'); };
+          transaction.onabort = function () { cleanup(db, false); };
+        } catch (e) { cleanup(db, false); }
+      };
+    } catch (e) { failed(); }
+  }
+  probeDatabase();
+
   function mediaError() {
     status('Videofehler · Code ' + (video.error ? video.error.code : '?'));
   }

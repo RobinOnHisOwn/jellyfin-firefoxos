@@ -57,7 +57,7 @@
     if (responseType) xhr.responseType = responseType;
     if (!publicRequest) {
       var auth = 'MediaBrowser Client="Jellyfin Firefox OS", Device="Panasonic TV", DeviceId="' +
-        self.deviceId + '", Version="0.4.0"';
+        self.deviceId + '", Version="0.5.0"';
       if (self.token) auth += ', Token="' + quoted(self.token) + '"';
       xhr.setRequestHeader('Authorization', auth);
     }
@@ -81,7 +81,12 @@
     return xhr;
   };
   Jellyfin.prototype.publicInfo = function (callback) {
-    return this.request('GET', '/System/Info/Public', {}, null, callback, true);
+    return this.request('GET', '/System/Info/Public', {}, null, function (error, info) {
+      if (!error && (!info || typeof info.ProductName !== 'string' || !info.ProductName.trim())) {
+        error = failure('json', 'Keine gültige Jellyfin-Serverantwort.');
+      }
+      callback(error, error ? null : info);
+    }, true);
   };
   Jellyfin.prototype.get = function (path, values, callback) {
     return this.request('GET', path, values, null, callback);
@@ -113,6 +118,22 @@
         callback(error, data);
       });
   }
+  Jellyfin.prototype.restore = function (token, callback) {
+    var self = this;
+    if (typeof token !== 'string' || !/^[a-z0-9._~-]{1,4096}$/i.test(token)) {
+      callback(failure('auth', 'Ungültige gespeicherte Anmeldung.'));
+      return null;
+    }
+    self.token = token; self.user = null;
+    return self.get('/Users/Me', {}, function (error, user) {
+      if (!error && (!user || typeof user.Id !== 'string' || !user.Id)) {
+        error = failure('auth', 'Keine gültige Benutzerantwort vom Server.');
+      }
+      if (error) self.token = '';
+      else self.user = user;
+      callback(error);
+    });
+  };
   Jellyfin.prototype.logout = function (callback) {
     var request;
     try { request = this.request('POST', '/Sessions/Logout', {}, null, callback); }

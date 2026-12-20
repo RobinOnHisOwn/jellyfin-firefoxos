@@ -61,6 +61,9 @@ if grep -qw smoke /proc/cmdline; then
       cat /smoke.html >> /tmp/probe/client.html
       /firefox/firefox -no-remote -profile /tmp/client-profile -width 1280 -height 960 file:///tmp/probe/client.html &
       for j in $(seq 1 25); do
+        if xdotool search --onlyvisible --name SMOKE_WAIT_FOCUS >/dev/null; then
+          xdotool search --onlyvisible --name SMOKE_WAIT_FOCUS windowactivate %1 || true
+        fi
         if xdotool search --onlyvisible --name CLIENT_OK >/dev/null; then
           echo CLIENT_OK
           break

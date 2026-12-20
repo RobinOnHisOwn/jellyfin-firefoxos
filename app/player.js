@@ -1,7 +1,6 @@
 (function (root) {
   'use strict';
   var ticks = 10000000;
-  var mime = 'video/mp4; codecs="avc1.42E01F, mp4a.40.2"';
   var id = /^[a-z0-9_-]{1,128}$/i;
 
   // Jellyfin v12.4 DynamicHlsPlaylistGenerator only. Never fetch playlist URLs:
@@ -34,22 +33,37 @@
     return Math.floor(seconds / 3600) + ':' + two(Math.floor(seconds / 60) % 60) + ':' + two(Math.floor(seconds) % 60);
   }
 
-  root.JellyfinPlayer = function (client, item, start, video, status, finish) {
+  root.JellyfinPlayer = function (client, item, start, video, status, finish, selection) {
+    selection = selection || {};
+    var hd = selection.height === 720;
+    var mime = 'video/mp4; codecs="avc1.' + (hd ? '42E01F' : '42E028') + ', mp4a.40.2"';
+    var tracks = { Audio: [], Subtitle: [] };
     var base = '/Videos/' + item.Id + '/';
     var options = {
       deviceId: client.deviceId, segmentContainer: 'mp4', segmentLength: 4,
-      videoCodec: 'h264', profile: 'baseline', level: '31', maxVideoBitDepth: 8,
-      maxWidth: 1280, maxHeight: 720, maxFramerate: 30, videoBitRate: 3000000,
+      videoCodec: 'h264', profile: 'baseline', level: hd ? '31' : '40', maxVideoBitDepth: 8,
+      maxWidth: hd ? 1280 : 1920, maxHeight: hd ? 720 : 1080, maxFramerate: 30, videoBitRate: hd ? 2000000 : 3000000,
       audioCodec: 'aac', maxAudioChannels: 2, audioBitRate: 128000,
       allowVideoStreamCopy: false, allowAudioStreamCopy: false, enableAutoStreamCopy: false
     };
-    var playlist, media, buffer, url, pending, watchdog, hide;
+    if (selection.audio !== undefined) options.audioStreamIndex = selection.audio;
+    if (selection.subtitle >= 0) {
+      options.subtitleStreamIndex = selection.subtitle;
+      options.subtitleMethod = 'Encode';
+      options.alwaysBurnInSubtitleWhenTranscoding = true;
+    }
+    var playlist, media, buffer, url, pending, watchdog, hide, retryTimer;
     var closed = false, started = false, initialized = false, busy = false;
-    var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = false;
+    var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
+    var state = '';
+    function timeLabel() {
+      status.textContent = state + (playlist ? ' · ' + clock(target === null ? video.currentTime : target) + ' / ' + clock(playlist.duration) : '');
+    }
     function show(message) {
+      state = message;
       root.clearTimeout(hide);
       status.parentNode.style.display = 'block';
-      status.textContent = message + (playlist ? ' · ' + clock(target === null ? video.currentTime : target) + ' / ' + clock(playlist.duration) : '');
+      timeLabel();
       if (message === 'Wiedergabe') hide = root.setTimeout(function () { status.parentNode.style.display = 'none'; }, 3000);
     }
     function waiting() {
@@ -65,18 +79,24 @@
         PositionTicks: Math.round(video.currentTime * ticks)
       };
       if (event === '/Stopped') data.Failed = failed;
-      else { data.PlayMethod = 'Transcode'; data.IsPaused = video.paused; data.CanSeek = true; }
+      else {
+        data.PlayMethod = 'Transcode'; data.IsPaused = video.paused; data.CanSeek = true;
+        data.AudioStreamIndex = options.audioStreamIndex;
+        data.SubtitleStreamIndex = options.subtitleStreamIndex === undefined ? -1 : options.subtitleStreamIndex;
+        data.IsMuted = video.muted;
+      }
       client.request('POST', '/Sessions/Playing' + event, {}, data, function () {});
     }
-    function stop(error) {
+    function stop(error, ended) {
       if (closed) return;
       closed = true;
       root.clearTimeout(watchdog); root.clearTimeout(hide);
+      root.clearTimeout(retryTimer);
       if (pending) pending.abort();
       if (started) {
         report('/Stopped', !!error);
         item.UserData = item.UserData || {};
-        item.UserData.PlaybackPositionTicks = video.ended ? 0 : Math.round(video.currentTime * ticks);
+        item.UserData.PlaybackPositionTicks = ended ? 0 : Math.round(video.currentTime * ticks);
       }
       if (media) {
         client.request('DELETE', '/Videos/ActiveEncodings', {
@@ -86,7 +106,7 @@
       video.pause();
       video.removeAttribute('src'); video.load();
       if (url) root.URL.revokeObjectURL(url);
-      finish(error);
+      finish(error, ended);
     }
     function play() {
       function rejected() { if (!closed && video.paused) stop('Wiedergabe vom Gerät abgelehnt.'); }
@@ -95,11 +115,22 @@
         if (result && result.catch) result.catch(rejected);
       } catch (e) { rejected(); }
     }
-    function request(path, type, body, accept) {
+    function request(path, type, body, accept, attempt) {
+      attempt = attempt || 0;
       pending = client.request(body ? 'POST' : 'GET', path, body ? {} : options, body, function (error, data) {
         pending = null;
         if (closed) return;
+        // Retry only idempotent HLS reads, never PlaybackInfo or session writes.
+        if (error && !body && attempt < 2 && (error.code === 'network' || error.code === 'timeout' ||
+            [500, 502, 503, 504].indexOf(error.status) >= 0)) {
+          show('Verbindung unterbrochen · neuer Versuch ' + (attempt + 1) + '/2');
+          retryTimer = root.setTimeout(function () {
+            if (!closed) request(path, type, body, accept, attempt + 1);
+          }, 1000 * (attempt + 1));
+          return;
+        }
         if (error) { stop(error.message); return; }
+        if (attempt) show(started ? (video.paused ? 'Pause' : 'Wiedergabe') : 'Laden …');
         accept(data);
       }, false, type);
     }
@@ -188,7 +219,10 @@
       request('/Items/' + item.Id + '/PlaybackInfo', null, {
         UserId: client.user.Id, EnableDirectPlay: false, EnableDirectStream: false,
         EnableTranscoding: true, AllowVideoStreamCopy: false, AllowAudioStreamCopy: false,
-        MaxStreamingBitrate: 3128000, MaxAudioChannels: 2, SubtitleStreamIndex: -1,
+        MaxStreamingBitrate: options.videoBitRate + options.audioBitRate, MaxAudioChannels: 2,
+        MediaSourceId: selection.sourceId, AudioStreamIndex: options.audioStreamIndex,
+        SubtitleStreamIndex: options.subtitleStreamIndex === undefined ? -1 : options.subtitleStreamIndex,
+        AlwaysBurnInSubtitleWhenTranscoding: !!options.subtitleMethod,
         DeviceProfile: {
           Name: 'Firefox OS TV', DirectPlayProfiles: [],
           TranscodingProfiles: [{ Type: 'Video', Protocol: 'hls', Container: 'mp4',
@@ -204,13 +238,33 @@
             typeof info.PlaySessionId !== 'string' || !id.test(info.PlaySessionId)) {
           stop('Server bietet kein passendes HLS-Transcoding an.'); return;
         }
+        var streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
+        streams.forEach(function (stream) {
+          if (!stream || (stream.Type !== 'Audio' && stream.Type !== 'Subtitle') ||
+              typeof stream.Index !== 'number' || stream.Index < 0 || stream.Index % 1 !== 0) return;
+          tracks[stream.Type].push({ value: stream.Index,
+            label: stream.DisplayTitle || stream.Language || stream.Title || 'Spur ' + stream.Index });
+        });
+        function hasTrack(type, index) {
+          return tracks[type].some(function (track) { return track.value === index; });
+        }
+        if ((selection.sourceId && selection.sourceId !== source.Id) ||
+            (selection.audio !== undefined && !hasTrack('Audio', selection.audio)) ||
+            (options.subtitleMethod && !hasTrack('Subtitle', selection.subtitle))) {
+          stop('Die gewählte Quelle oder Spur ist nicht mehr verfügbar.'); return;
+        }
+        if (selection.audio === undefined && hasTrack('Audio', source.DefaultAudioStreamIndex)) {
+          options.audioStreamIndex = source.DefaultAudioStreamIndex;
+        }
+        tracks.audio = options.audioStreamIndex;
+        tracks.sourceId = source.Id;
         options.mediaSourceId = source.Id;
         options.playSessionId = info.PlaySessionId;
         request(base + 'main.m3u8', 'text', null, attach);
       });
     }
     video.onerror = function () { stop('Videofehler ' + (video.error ? video.error.code : '?') + ' (H.264/AAC).'); };
-    video.onended = function () { stop(); };
+    video.onended = function () { stop(null, true); };
     video.onwaiting = waiting;
     video.onplaying = function () {
       if (closed) return;
@@ -225,9 +279,29 @@
     };
     video.ontimeupdate = function () {
       if (closed || !started) return;
+      timeLabel();
       if (Date.now() - lastReport >= 10000) report('/Progress');
       pump();
     };
+    function ready() { return !closed && initialized && target === null && seekTo === null; }
+    function seek(seconds) {
+      if (!ready() || !isFinite(seconds)) return false;
+      var position = Math.max(0, Math.min(playlist.duration - 0.1, seconds));
+      try {
+        video.currentTime = position;
+        for (var i = 0; i < video.buffered.length; i++) {
+          if (video.buffered.start(i) <= position && position < video.buffered.end(i)) {
+            show(video.paused ? 'Pause' : 'Wiedergabe');
+            return true;
+          }
+        }
+        keepPaused = video.paused;
+        seekTo = position;
+        waiting();
+        pump();
+      } catch (e) { stop('Sprung nicht möglich.'); }
+      return true;
+    }
     function key(code, name) {
       if (code === 8 || code === 27 || code === 461 || code === 178 || /^(Escape|Backspace|BrowserBack|Back|MediaStop)$/.test(name)) {
         stop(); return true;
@@ -235,28 +309,15 @@
       var toggle = code === 13 || code === 179 || name === 'Enter' || name === 'MediaPlayPause';
       var skip = code === 37 || code === 39 || name === 'ArrowLeft' || name === 'ArrowRight';
       if (!toggle && !skip) return false;
-      if (!initialized || target !== null || seekTo !== null) return true;
+      if (!ready()) return true;
       if (toggle) {
         if (video.paused) play(); else video.pause();
       } else {
         var delta = code === 37 || name === 'ArrowLeft' ? -10 : 10;
-        var position = Math.max(0, Math.min(playlist.duration - 0.1, video.currentTime + delta));
-        try {
-          video.currentTime = position;
-          for (var i = 0; i < video.buffered.length; i++) {
-            if (video.buffered.start(i) <= position && position < video.buffered.end(i)) {
-              show(video.paused ? 'Pause' : 'Wiedergabe');
-              return true;
-            }
-          }
-          keepPaused = video.paused;
-          seekTo = position;
-          waiting();
-          pump();
-        } catch (e) { stop('Sprung nicht möglich.'); }
+        seek(video.currentTime + delta);
       }
       return true;
     }
-    return { open: open, key: key, stop: stop };
+    return { open: open, key: key, stop: stop, seek: seek, ready: ready, tracks: tracks };
   };
 }(window));

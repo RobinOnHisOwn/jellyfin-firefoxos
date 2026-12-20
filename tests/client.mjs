@@ -10,7 +10,7 @@ const window={XMLHttpRequest:XHR,localStorage:{getItem:k=>fs.has(k)?fs.get(k):nu
 const context={window,document,navigator:{userAgent:'test'},console,JSON,Error,encodeURIComponent,isFinite,Date,setTimeout,clearTimeout,URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},MediaSource:undefined};
 const app=process.env.JELLYFIN_TEST_APP || new URL('../app/',import.meta.url);
 const source=file=>readFileSync(typeof app==='string'?app+'/'+file:new URL(file,app),'utf8');
-vm.runInNewContext(['api.js','player.js','client.js'].map(source).join('\n'),context);
+vm.runInNewContext(['api.js','player.js','controls.js','client.js'].map(source).join('\n'),context);
 const {Jellyfin}=window;assert.equal(elements.server.value,'');
 assert.equal(elements.root.children.length,4);assert.equal(elements.username.type,'text');assert.equal(elements.password.type,'password');
 assert.equal(document.activeElement.className,'field','initial selection must not focus the native server input');
@@ -61,20 +61,66 @@ elements.root.children[2].children.filter(item=>item.tagName==='FORM')[0].onsubm
 const loginRequest=reqs[2];assert.equal(loginRequest.method,'POST');
 loginRequest.status=200;loginRequest.responseText='{"User":{"Id":"u1","Name":"person"},"AccessToken":"tv-secret"}';loginRequest.onload();
 assert.equal(elements.password.value,'');assert.equal(fs.has('jellyfin.config'),true);
-assert.equal(Array.from(fs.keys()).some(key=>/token|state/i.test(key)),false,'auth token must not survive the app session');
+assert.deepEqual(JSON.parse(fs.get('jellyfin.config')),{server:'https://tv-jellyfin.example.test',token:'tv-secret'});
+assert.ok(!JSON.stringify([...fs.values()]).includes('not-saved'),'password must not be persisted');
 assert.ok(reqs.some(item=>item.url==='https://tv-jellyfin.example.test/UserViews?userId=u1'));
 function find(node,predicate){if(predicate(node))return node;for(const child of node.children||[]){const match=find(child,predicate);if(match)return match;}return null;}
+let released=[];
+window.URL={createObjectURL(){return 'blob:poster';},revokeObjectURL(url){released.push(url);}};
 const views=reqs.find(item=>item.url==='https://tv-jellyfin.example.test/UserViews?userId=u1');
 views.status=200;views.responseText='{"Items":[{"Id":"lib1","Name":"Movies","ImageTags":{"Primary":"poster"}}]}';views.onload();
 const poster=find(elements.root,n=>n.tagName==='IMG');
 assert.ok(poster,'catalogue image fixture is rendered');
-assert.doesNotMatch(poster.src,/api_key|tv-secret/,'poster URLs must not contain credentials');
+const imageReq=reqs.at(-1);
+assert.match(imageReq.url,/\/Items\/lib1\/Images\/Primary\?/);
+assert.match(imageReq.headers.Authorization,/Token="tv-secret"/);
+assert.doesNotMatch(imageReq.url,/api_key|tv-secret/);
+assert.equal(imageReq.responseType,'blob');
+imageReq.response={type:'image/jpeg',size:128};imageReq.status=200;imageReq.onload();
+assert.equal(poster.src,'blob:poster');
+const button=label=>find(elements.root,n=>n.tagName==='BUTTON'&&n.textContent===label);
+const catalog=Array.from({length:24},(_,i)=>({Id:'m'+i,Name:'Film '+i,Type:'Movie'}));
+poster.parentNode.click();
+assert.deepEqual(released,['blob:poster']);
+const page=reqs.at(-1);
+assert.equal(new URL(page.url).pathname,'/Items');
+assert.equal(new URL(page.url).searchParams.get('userId'),'u1');
+assert.match(page.url,/parentId=lib1/);
+assert.match(page.url,/limit=24/);
+reply(page,200,{Items:catalog,TotalRecordCount:25});
+button('Nächste Seite').click();
+const second=reqs.at(-1);
+assert.match(second.url,/startIndex=24/);
+reply(second,503,{});
+assert.ok(button('Nächste Seite'),'failed request keeps previous page');
+button('Nächste Seite').click();
+reply(reqs.at(-1),200,{Items:[{...catalog[0],Name:'Ende',ImageTags:{Primary:'x'}}],TotalRecordCount:25});
+assert.equal(button('Nächste Seite'),null);
+assert.ok(button('Vorherige Seite'));
+assert.equal(find(elements.root,n=>n.textContent==='Film 0'),null);
+const invalidImage=reqs.at(-1);
+invalidImage.response={type:'text/html',size:5};invalidImage.status=200;invalidImage.onload();
+assert.ok(!find(elements.root,n=>n.tagName==='IMG')?.src);
+document.activeElement.click();
+assert.ok(find(elements.root,n=>n.id==='play'));
+key(27,'Escape');
+assert.match(reqs.at(-1).url,/startIndex=24/,'return to the same catalogue page');
+reply(reqs.at(-1),200,{Items:[{...catalog[0],Name:'Ende'}],TotalRecordCount:25});
+button('Vorherige Seite').click();assert.match(reqs.at(-1).url,/startIndex=0/);
+reply(reqs.at(-1),200,{Items:catalog,TotalRecordCount:25});
+key(27,'Escape');
 find(elements.root,n=>n.tagName==='BUTTON'&&n.textContent==='Suche').click();
 const search=find(elements.root,n=>n.tagName==='INPUT'&&n.type==='search');
 assert.equal(document.activeElement,search.parentNode);key(13,'Enter');assert.equal(document.activeElement,search);
 search.value='movies';search.input({});key(27,'Escape');assert.equal(document.activeElement,search.parentNode);
 await new Promise(resolve=>setTimeout(resolve,400));
-assert.ok(reqs.some(item=>item.url.indexOf('/Items?searchTerm=movies')!==-1));
+assert.match(reqs.at(-1).url,/\/Items\?.*searchTerm=movies/);
+reply(reqs.at(-1),200,{Items:catalog,TotalRecordCount:75});
+button('Nächste Seite').click();const stalePage=reqs.at(-1);
+assert.match(stalePage.url,/searchTerm=movies/);assert.match(stalePage.url,/startIndex=24/);
+search.value='';search.input({});
+reply(stalePage,200,{Items:catalog,TotalRecordCount:75});
+assert.equal(find(elements.root,n=>n.className==='card'),null,'outdated search cannot replace results');
 window.JellyfinClient.showSettings();
 const base='https://quick.example.test/base';
 const ticket={Code:'123456',Secret:'private-ticket'};
@@ -110,28 +156,32 @@ reply(reqs.at(-1),200,{User:{Id:'demo',Name:'Demo'},AccessToken:'quick-token'});
 assert.ok(reqs.some(r=>r.url===base+'/UserViews?userId=demo'&&r.headers.Authorization.includes('quick-token')));
 assert.equal(expire,null);
 assert.ok(reqs.every(r=>!/(private-ticket|quick-token|123456|[?&]secret=)/i.test(r.url)));
-assert.deepEqual([...fs.values()],[JSON.stringify({server:base})]);
+assert.deepEqual([...fs.values()],[JSON.stringify({server:base,token:'quick-token'})]);
 window.setTimeout=setTimeout; window.clearTimeout=clearTimeout;
-const item={Id:'abc123', Type:'Episode', Name:'Demo', UserData:{PlaybackPositionTicks:120000000}};
+const item={Id:'abc123', Type:'Episode', SeriesId:'series1', Name:'Demo', UserData:{PlaybackPositionTicks:120000000}};
 reply(reqs.find(r=>r.url.startsWith(base+'/UserItems/Resume')),200,{Items:[item]});
 find(elements.root,n=>n.className==='card').click();
 const play=()=>find(elements.root,n=>n.id==='play');
 assert.ok(play(),'detail offers playback');
 assert.equal(document.activeElement,play());
 assert.match(play().textContent,/Fortsetzen/);
+const quality=()=>find(elements.root,n=>n.id==='quality');
+assert.match(quality().textContent,/1080p/);
+quality().click();assert.match(quality().textContent,/720p/);
+quality().click();assert.match(quality().textContent,/1080p/);
 const create=document.createElement;
-let video, sourceBuffer, media, revoked=0;
+let video, sourceBuffer, media, mediaMime, revoked=0;
 document.createElement=tag=>{
   const n=create(tag);
   if(tag==='video') video=Object.assign(n,{
-    currentTime:0,paused:true,buffered:{length:0},
+    currentTime:0,duration:80,paused:true,playbackRate:1,muted:false,buffered:{length:0},
     play(){this.paused=false;},pause(){this.paused=true;},removeAttribute(){},load(){}
   });
   return n;
 };
 window.URL={createObjectURL(){return 'blob:local';},revokeObjectURL(){revoked++;}};
 window.MediaSource=class {
-  static isTypeSupported(mime){return mime.includes('avc1')&&mime.includes('mp4a');}
+  static isTypeSupported(mime){mediaMime=mime;return true;}
   constructor(){media=this;this.readyState='open';}
   addEventListener(name,fn){this[name]=fn;}
   addSourceBuffer(){
@@ -139,7 +189,10 @@ window.MediaSource=class {
   }
   endOfStream(){this.readyState='ended';}
 };
-const info={PlaySessionId:'1234',MediaSources:[{Id:'abc123',SupportsTranscoding:true,TranscodingUrl:'/videos/abc123/master.m3u8?api_key=quick-token',TranscodingSubProtocol:'http'}]};
+const info={PlaySessionId:'1234',MediaSources:[{Id:'abc123',SupportsTranscoding:true,DefaultAudioStreamIndex:1,MediaStreams:[
+  {Type:'Audio',Index:1,DisplayTitle:'English'}, {Type:'Audio',Index:3,DisplayTitle:'Deutsch'},
+  {Type:'Subtitle',Index:5,DisplayTitle:'Deutsch (SRT)'}, {Type:'Subtitle',Index:-1,DisplayTitle:'bad'}
+],TranscodingUrl:'/videos/abc123/master.m3u8?api_key=quick-token',TranscodingSubProtocol:'http'}]};
 const playlist=['#EXTM3U','#EXT-X-PLAYLIST-TYPE:VOD','#EXT-X-MAP:URI="hls1/main/-1.mp4?api_key=quick-token"',
   ...Array.from({length:20},(_,i)=>`#EXTINF:4.000000, nodesc\nhls1/main/${i}.mp4?api_key=quick-token&runtimeTicks=${i*40000000}&actualSegmentLengthTicks=40000000`),'#EXT-X-ENDLIST'].join('\n');
 function respondMedia(data){const r=reqs.at(-1);r.response=data;r.status=200;r.onload();}
@@ -150,6 +203,12 @@ function startVideo(){
   assert.equal(JSON.parse(r.data).EnableDirectPlay,false);
   reply(r,200,info);
   assert.match(reqs.at(-1).url,/\/Videos\/abc123\/main\.m3u8\?/);
+  const params=new URL(reqs.at(-1).url).searchParams;
+  assert.match(mediaMime,/avc1\.42E028/);
+  assert.equal(params.get('maxWidth'),'1920');
+  assert.equal(params.get('maxHeight'),'1080');
+  assert.equal(params.get('level'),'40');
+  assert.equal(params.get('maxFramerate'),'30');
 }
 // Jellyfin 12.4 may leave the protocol enum at its default on local sources.
 key(13,'Enter');
@@ -168,6 +227,15 @@ assert.equal(key(175,'VolumeUp').prevented,false);
 assert.match(reqs.at(-1).url,/\/hls1\/main\/-1\.mp4\?/);
 function append(){respondMedia(new ArrayBuffer(16));sourceBuffer.updateend();}
 append();assert.match(reqs.at(-1).url,/\/3\.mp4\?/,'resume requests only the relevant fragment');
+const retryTimers=new Map();
+window.setTimeout=(fn,ms)=>{const id={ms};retryTimers.set(id,fn);return id;};
+window.clearTimeout=id=>retryTimers.delete(id);
+function tick(ms){const id=[...retryTimers.keys()].find(id=>id.ms===ms);assert.ok(id,'expected timer '+ms);const fn=retryTimers.get(id);retryTimers.delete(id);fn();}
+const segment=reqs.at(-1);segment.onerror();tick(1000);
+assert.equal(reqs.at(-1).url,segment.url);
+reply(reqs.at(-1),503,{});tick(2000);
+assert.equal(reqs.at(-1).url,segment.url);
+window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;
 append();assert.equal(video.currentTime,12);
 assert.ok(!reqs.some(r=>r.url.endsWith('/Sessions/Playing')));
 video.onplaying();
@@ -191,10 +259,113 @@ assert.ok(reqs.some(r=>r.url.endsWith('/Sessions/Playing/Stopped')&&JSON.parse(r
 assert.ok(reqs.some(r=>r.method==='DELETE'&&/ActiveEncodings.*playSessionId=1234/.test(r.url)));
 assert.ok(reqs.every(r=>!/(quick-token|api_key)/i.test(r.url)));
 assert.ok(reqs.filter(r=>r.url.startsWith(base+'/Videos/')).every(r=>r.headers.Authorization.includes('quick-token')));
-assert.deepEqual([...fs.values()],[JSON.stringify({server:base})]);
+assert.deepEqual(JSON.parse(fs.get('jellyfin.config')),{server:base,token:'quick-token'});
 startVideo();respondMedia(playlist);media.sourceopen();video.error={code:4};video.onerror();
 assert.match(elements.message.textContent,/Videofehler 4/);
 assert.equal(document.activeElement,play());
+window.setTimeout=(fn,ms)=>{const id={ms};retryTimers.set(id,fn);return id;};
+window.clearTimeout=id=>retryTimers.delete(id);
+startVideo();reqs.at(-1).ontimeout();key(461,'Back');
+assert.equal(retryTimers.size,0,'stop cancels retries');
+startVideo();reply(reqs.at(-1),401,{});
+assert.equal(retryTimers.size,0,'no retry after authentication failure');
+startVideo();reqs.at(-1).onerror();tick(1000);reqs.at(-1).onerror();tick(2000);reqs.at(-1).onerror();
+assert.equal(retryTimers.size,0,'bounded retry');
+assert.equal(document.activeElement,play());
+key(13,'Enter');reqs.at(-1).onerror();
+assert.equal(retryTimers.size,0,'never repeat session POST');
+window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;
+// Optional metadata, menu navigation, seek, profile changes and session isolation.
+function menuRow(label) {
+  key(40,'ArrowDown');
+  for(let i=0;i<20;i++) {
+    if (document.activeElement.textContent.startsWith(label)) return;
+    key(40,'ArrowDown');
+  }
+  assert.fail('missing menu row '+label);
+}
+function choose(label,name='ArrowRight'){
+  menuRow(label);key(name==='ArrowLeft'?37:39,name);key(13,'Enter');
+}
+function ready(){
+  respondMedia(playlist); media.sourceopen(); append();append();video.onplaying();
+  video.loadedmetadata();
+  const metadata=reqs.slice(-3);
+  reply(metadata.find(r=>r.url.includes('/Items/abc123?')),200,{Chapters:[{Name:'Start',StartPositionTicks:0},{Name:'Zwei',StartPositionTicks:200000000}]});
+  reply(metadata.find(r=>r.url.includes('/MediaSegments/')),200,{Items:[{Type:'Intro',StartTicks:0,EndTicks:160000000}]});
+  reply(metadata.find(r=>r.url.includes('adjacentTo=')),200,{Items:[item,{Type:'Episode',Id:'abc456',Name:'Next',SeriesId:'series1'}]});
+  video.buffered={length:1,start:()=>0,end:()=>32};
+}
+startVideo();ready();
+video.currentTime=12;video.timeupdate();
+assert.match(elements.skipSegment.textContent,/Intro/);
+key(38,'ArrowUp');assert.equal(video.currentTime,16);
+menuRow('Qualität');key(39,'ArrowRight');key(27,'Escape');
+assert.equal(video.paused,false);assert.equal(find(elements.root,n=>n.tagName==='VIDEO'),video);
+choose('Kapitel');assert.equal(video.currentTime,20);
+video.currentTime=24;menuRow('Kapitel');key(13,'Enter');
+assert.equal(video.currentTime,20,'selecting current chapter returns to its beginning');
+choose('Position');assert.equal(video.currentTime,24);
+video.currentTime=20;
+choose('Tempo');assert.equal(video.playbackRate,1.25);
+choose('Stumm');assert.equal(video.muted,true);
+choose('Zoom');assert.match(video.style.transform,/scale/);
+const oldVideo=video;
+key(13,'Enter');assert.equal(video.paused,true);
+choose('Qualität');
+assert.notEqual(video,oldVideo);
+const changed=reqs.at(-1);
+assert.equal(changed.url,base+'/Items/abc123/PlaybackInfo');
+assert.match(mediaMime,/avc1\.42E01F/);
+oldVideo.onended();assert.equal(reqs.at(-1),changed);
+reply(changed,200,info);
+let params=new URL(reqs.at(-1).url).searchParams;
+assert.equal(params.get('maxHeight'),'720');assert.equal(params.get('level'),'31');
+respondMedia(playlist);media.sourceopen();append();append();
+assert.equal(video.currentTime,20);assert.equal(video.paused,true);
+assert.equal(video.playbackRate,1.25);assert.equal(video.muted,true);
+key(13,'Enter');video.onplaying();
+choose('Tonspur');
+const audio=reqs.at(-1);
+assert.equal(JSON.parse(audio.data).AudioStreamIndex,3);
+reply(audio,200,info);
+assert.equal(new URL(reqs.at(-1).url).searchParams.get('audioStreamIndex'),'3');
+ready();choose('Untertitel');
+const subs=reqs.at(-1);assert.equal(JSON.parse(subs.data).SubtitleStreamIndex,5);
+assert.equal(JSON.parse(subs.data).MediaSourceId,'abc123');
+reply(subs,200,info);
+params=new URL(reqs.at(-1).url).searchParams;
+assert.equal(params.get('subtitleMethod'),'Encode');
+assert.equal(params.get('subtitleStreamIndex'),'5');
+assert.equal(params.get('audioStreamIndex'),'3');
+ready();
+assert.ok(reqs.every(r=>!/(quick-token|api_key)/i.test(r.url)));
+menuRow('Nächste Folge');key(13,'Enter');
+const nextVideo=reqs.at(-1);
+assert.equal(nextVideo.url,base+'/Items/abc456/PlaybackInfo');
+assert.equal(JSON.parse(nextVideo.data).SubtitleStreamIndex,-1);
+assert.equal(JSON.parse(nextVideo.data).AudioStreamIndex,undefined);
+key(461,'Back');assert.equal(document.activeElement,play());
+assert.match(quality().textContent,/720p/);
+// Replay and autoplay must only run on natural completion, never on Back.
+quality().click();
+key(13,'Enter');reply(reqs.at(-1),200,info);
+respondMedia(playlist);media.sourceopen();append();append();video.onplaying();
+video.loadedmetadata();
+for (const r of reqs.slice(-3)) reply(r,503,{});
+choose('Am Ende');
+video.onended();
+assert.equal(reqs.at(-1).url,base+'/Items/abc456/PlaybackInfo');
+const replay=reqs.at(-1);
+reply(replay,200,info);
+respondMedia(playlist);media.sourceopen();append();append();video.onplaying();video.loadedmetadata();
+reply(reqs.at(-1),200,{Items:[item,{...item,Id:'abc456'},{...item,Id:'abc789'}]});
+choose('Am Ende');
+video.onended();
+assert.equal(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo','only advance on natural end');
+key(461,'Back');assert.equal(document.activeElement,play());
+const pref=JSON.parse(fs.get('jellyfin.playback'));
+assert.deepEqual(pref,{server:base,userId:'demo',height:1080,rate:1.25,zoom:1.25,after:'Nächste Folge'});
 const beforeUnsupported=reqs.length;
 window.MediaSource=undefined;
 key(13,'Enter');

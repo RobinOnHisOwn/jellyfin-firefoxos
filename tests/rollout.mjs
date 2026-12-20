@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { PassThrough } from 'node:stream';
+
+function cli(...args) {
+  return spawnSync(process.execPath, ['tools/tv.mjs', ...args], {encoding: 'utf8', env: {PATH: ''}});
+}
+
+assert.match(cli('--help').stdout, /deploy --dry-run/);
+for (const args of [['deploy'], ['connect'], ['status'], ['connect', '8.8.8.8'],
+  ['connect', '192.168.178.63', '--yes'], ['check', '--force'], ['preview', '1.2.3.4']]) {
+  const result = cli(...args);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Aufruf/);
+}
+assert.match(cli('connect', '192.168.178.63').stderr, /Terminal/);
+
+const { validateManifest } = await import('../tools/rollout.mjs');
+const manifest = JSON.parse(readFileSync('app/manifest.webapp'));
+assert.equal(validateManifest(manifest), manifest.version);
+assert.ok(readFileSync('app/api.js','utf8').includes('Version="' + manifest.version + '"'),
+  'Jellyfin client version must match the packaged release');
+for (const patch of [{type:'privileged'}, {permissions:{storage:{}}}, {launch_path:'/index.html'},
+  {version:'0.3'}, {version:'1.2.3-rc'}, {name:'System'}, {origin:'app://other'}]) {
+  assert.throws(() => validateManifest({...manifest,...patch}));
+}
+
+const { transport } = await import('../tools/rdp.mjs');
+function frame(packet) {
+  const json = JSON.stringify(packet);
+  return Buffer.from(Buffer.byteLength(json) + ':' + json);
+}
+function channel(timeout = 2000) {
+  const input = new PassThrough(), output = new PassThrough();
+  const link = transport(input, output, timeout);
+  return {input, output, link};
+}
+{
+  const {input,output,link} = channel();
+  const greeting = frame({from:'root', applicationType:'operating-system'});
+  input.write(greeting.subarray(0,1)); input.write(greeting.subarray(1));
+  await link.ready;
+  const response = link.call('root','listTabs');
+  await assert.rejects(link.call('root','listTabs'), /bereits/);
+  assert.deepEqual(output.read(),frame({to:'root',type:'listTabs'}));
+  const packet = frame({from:'root',name:'Gerät'});
+  const split = packet.indexOf(195)+1;
+  input.write(Buffer.concat([frame({from:'root',type:'event'}),packet.subarray(0,split)]));
+  input.write(packet.subarray(split));
+  assert.equal((await response).name,'Gerät');
+  const denied = link.call('apps','getApp');
+  input.write(frame({from:'apps',error:'denied',message:'synthetic-sensitive'}));
+  await assert.rejects(denied, e=>/getApp/.test(e.message) && !e.message.includes('sensitive'));
+  input.end();
+}
+for (const bad of ['0:', '-1:', '10000001:', '1:{', '4:null', 'x'.repeat(12)]) {
+  const {input,link} = channel();
+  input.write(bad);
+  await assert.rejects(link.ready);
+}
+{
+  const {input,link} = channel();
+  input.write(frame({from:'root'}));
+  await link.ready;
+  const waiting = link.call('app','getApp');
+  input.end();
+  await assert.rejects(waiting,/getrennt/);
+  await assert.rejects(link.call('app','getApp'),/getrennt/);
+}
+await assert.rejects(channel(10).link.ready,/Zeit/);
+
+const { runSession } = await import('../tools/rollout.mjs');
+const appId = '378b2631-dae7-4da9-95a8-1395ba2c4b8e';
+const manifestURL = 'app://' + appId + '/manifest.webapp';
+const pkg = {version:'0.10.0',bytes:Buffer.from(Array.from({length:33001},(_,i)=>i%256))};
+function simulate(options={}) {
+  const calls = [], chunks = [], logs = [], writes = [];
+  let running = options.running ?? true, version = options.version || '0.9.9', reads = 0;
+  let checks = 0;
+  async function call(actor, type, args={}) {
+    calls.push(type);
+    if (!['listTabs','getDescription','getApp','listRunningApps'].includes(type)) writes.push(type);
+    if (type === options.fail) throw Error('TV-Fehler');
+    if (type === 'listTabs') {
+      assert.equal(actor,'root');
+      return {deviceActor:'device',webappsActor:'apps'};
+    }
+    if (type === 'getDescription') {
+      assert.equal(actor,'device');
+      return {value:{geckoversion:'34.0',useragent:'FreeBSD Viera',...options.device}};
+    }
+    if (['chunk','done','remove'].includes(type)) assert.equal(actor,'upload');
+    else assert.equal(actor,'apps');
+    if (['getApp','close','launch'].includes(type)) assert.deepEqual(args,{manifestURL});
+    switch (type) {
+      case 'getApp':
+        if (++reads === options.changeAt) version = '0.9.8';
+        return {app:{id:appId,manifestURL,kind:'packaged',sideloaded:true,removable:true,
+          installState:'installed',manifest:{...manifest,version},...options.app}};
+      case 'listRunningApps': return {apps:running ? [manifestURL] : []};
+      case 'uploadPackage': assert.deepEqual(args,{bulk:false}); return {actor:'upload'};
+      case 'chunk':
+        assert.ok(args.chunk.length<=16384);
+        chunks.push(Buffer.from(args.chunk,'latin1'));
+        return {written:options.short ? 0 : args.chunk.length};
+      case 'done': case 'remove': return {};
+      case 'close': if (!options.stuck) running=false; return {};
+      case 'install':
+        assert.equal(running,false);
+        assert.deepEqual(args,{appId,upload:'upload'});
+        if (!options.stale) version=pkg.version;
+        return {appId};
+      case 'launch': running=!options.noLaunch; return {};
+      default: assert.fail('unexpected call: '+type);
+    }
+  }
+  async function run(...lines) {
+    await runSession(call, async prompt=>{
+      logs.push(prompt);
+      return lines.shift() ?? 'quit';
+    },()=>{checks++;return pkg;},line=>logs.push(line),async()=>{});
+  }
+  return {run,calls,writes,logs,chunks,checks:()=>checks};
+}
+const readOnly=simulate();
+await readOnly.run('status','help','deploy --yes','deploy --dry-run','deploy','nein','quit');
+assert.deepEqual(readOnly.writes,[]);
+assert.equal(readOnly.checks(),2);
+assert.match(readOnly.logs.join(' '),/0\.9\.9.*0\.10\.0/);
+const success=simulate();
+await success.run('deploy','UPDATE 0.10.0','quit');
+assert.deepEqual(success.writes,['uploadPackage','chunk','chunk','chunk','done','close','install','launch']);
+assert.deepEqual(Buffer.concat(success.chunks),pkg.bytes);
+assert.match(success.logs.join(' '),/0\.10\.0 läuft/);
+const stopped=simulate({running:false});
+await stopped.run('deploy','UPDATE 0.10.0');
+assert.ok(!stopped.calls.includes('close'));
+for (const options of [{app:{id:'other'}},{app:{manifestURL:'other'}},{app:{removable:false}},
+  {app:{sideloaded:false}},{app:{kind:'hosted'}},{app:{installState:'pending'}},
+  {device:{useragent:'desktop'}},{device:{geckoversion:'45.0'}},
+  {version:'0.10.0'},{version:'1.0.0'},{changeAt:2}]) {
+  const tv=simulate(options);
+  await assert.rejects(tv.run('deploy','UPDATE 0.10.0'));
+  assert.deepEqual(tv.writes,[]);
+}
+for (const options of [{short:true},{changeAt:3},{stuck:true},{fail:'install'},{stale:true},{noLaunch:true}]) {
+  const tv=simulate(options);
+  await assert.rejects(tv.run('deploy','UPDATE 0.10.0'));
+  assert.ok(!tv.logs.join(' ').includes('0.10.0 läuft'));
+  assert.ok(tv.calls.length<50);
+  if (options.short || options.changeAt || options.stuck) {
+    assert.ok(!tv.writes.includes('install'));
+    assert.equal(tv.writes.at(-1),'remove');
+  } else assert.equal(tv.writes.filter(x=>x==='install').length,1);
+  if (options.short || options.changeAt) assert.ok(!tv.writes.includes('close'));
+  if (!options.noLaunch) assert.ok(!tv.writes.includes('launch'));
+}
+console.log('Rollout CLI: transport, target, dry run, upload, update and failure checks passed');

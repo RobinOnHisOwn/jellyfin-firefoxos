@@ -22,6 +22,11 @@ assert.equal(req.url,'https://example.test/base/System/Info/Public');
 assert.equal(req.headers.Authorization,undefined,'public probe must not require a CORS preflight');
 req.status=200;req.responseText='{"ProductName":"Jellyfin Server","Version":"12.4.0"}';req.onload();req.onerror();
 assert.equal(result.data.Version,'12.4.0');assert.equal(count,1);
+for (const data of [null, {}, [], {ProductName:5}, {ProductName:' '}]) {
+  api.publicInfo(error=>{result=error;});
+  req=calls.at(-1);req.status=200;req.responseText=JSON.stringify(data);req.onload();
+  assert.equal(result?.code,'json','reject malformed public server info');
+}
 api.login('User','secret',()=>{});
 req=calls.at(-1);
 assert.equal(req.method,'POST');assert.equal(req.url,'https://example.test/base/Users/AuthenticateByName');
