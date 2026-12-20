@@ -1,0 +1,53 @@
+#!/bin/sh
+export PATH=@path@ HOME=/root DISPLAY=:0 FONTCONFIG_FILE=/etc/fonts.conf
+export MOZ_CRASHREPORTER_DISABLE=1
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir /dev/shm
+echo 'root:x:0:0:root:/root:/bin/sh' > /etc/passwd
+echo '127.0.0.1 localhost' > /etc/hosts
+for m in @drivers@; do
+  insmod "/drivers/$m.ko"
+done
+mount -t ext4 /dev/vda /root/profile || poweroff -f
+cp /etc/user.js /root/profile/user.js || poweroff -f
+if [ -e /sys/class/net/eth0 ]; then
+  ip link set eth0 up
+  ip addr add 10.0.2.15/24 dev eth0
+fi
+ip link set lo up
+if grep -qw smoke /proc/cmdline; then
+  sleep 2
+  echo ping | timeout 6 nc 10.0.2.100 52222 | grep -q ping || { echo FORWARD_FAILED; poweroff -f; }
+  echo FORWARD_OK
+fi
+Xorg :0 vt1 -nolisten tcp -config /etc/xorg.conf -modulepath @modules@ -extension GLX &
+xorg=$!
+for i in $(seq 1 30); do
+  if ! kill -0 "$xorg" 2>/dev/null; then
+    cat /proc/fb /proc/bus/input/devices /var/log/Xorg.0.log
+    poweroff -f
+  fi
+  [ -S /tmp/.X11-unix/X0 ] && break
+  sleep 1
+done
+openbox &
+export LD_LIBRARY_PATH=/firefox:@libs@
+/firefox/firefox -version
+/firefox/firefox -no-remote -profile /root/profile -chrome chrome://webide/content/webide.xul &
+browser=$!
+if grep -qw smoke /proc/cmdline; then
+  for i in $(seq 1 60); do
+    kill -0 "$browser" || break
+    if xdotool search --onlyvisible --name WebIDE; then
+      echo WEBIDE_READY
+      break
+    fi
+    sleep 1
+  done
+else
+  wait "$browser"
+  umount /root/profile
+fi
+poweroff -f
