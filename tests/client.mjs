@@ -10,7 +10,7 @@ const window={XMLHttpRequest:XHR,localStorage:{getItem:k=>fs.has(k)?fs.get(k):nu
 const context={window,document,navigator:{userAgent:'test'},console,JSON,Error,encodeURIComponent,isFinite,Date,setTimeout,clearTimeout,URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},MediaSource:undefined};
 const app=process.env.JELLYFIN_TEST_APP || new URL('../app/',import.meta.url);
 const source=file=>readFileSync(typeof app==='string'?app+'/'+file:new URL(file,app),'utf8');
-vm.runInNewContext(source('api.js')+'\n'+source('client.js'),context);
+vm.runInNewContext(['api.js','player.js','client.js'].map(source).join('\n'),context);
 const {Jellyfin}=window;assert.equal(elements.server.value,'');
 assert.equal(elements.root.children.length,4);assert.equal(elements.username.type,'text');assert.equal(elements.password.type,'password');
 assert.equal(document.activeElement.className,'field','initial selection must not focus the native server input');
@@ -111,4 +111,93 @@ assert.ok(reqs.some(r=>r.url===base+'/UserViews?userId=demo'&&r.headers.Authoriz
 assert.equal(expire,null);
 assert.ok(reqs.every(r=>!/(private-ticket|quick-token|123456|[?&]secret=)/i.test(r.url)));
 assert.deepEqual([...fs.values()],[JSON.stringify({server:base})]);
-console.log('Password and Quick Connect login, cancellation, expiry, navigation and catalogue tests passed');
+window.setTimeout=setTimeout; window.clearTimeout=clearTimeout;
+const item={Id:'abc123', Type:'Episode', Name:'Demo', UserData:{PlaybackPositionTicks:120000000}};
+reply(reqs.find(r=>r.url.startsWith(base+'/UserItems/Resume')),200,{Items:[item]});
+find(elements.root,n=>n.className==='card').click();
+const play=()=>find(elements.root,n=>n.id==='play');
+assert.ok(play(),'detail offers playback');
+assert.equal(document.activeElement,play());
+assert.match(play().textContent,/Fortsetzen/);
+const create=document.createElement;
+let video, sourceBuffer, media, revoked=0;
+document.createElement=tag=>{
+  const n=create(tag);
+  if(tag==='video') video=Object.assign(n,{
+    currentTime:0,paused:true,buffered:{length:0},
+    play(){this.paused=false;},pause(){this.paused=true;},removeAttribute(){},load(){}
+  });
+  return n;
+};
+window.URL={createObjectURL(){return 'blob:local';},revokeObjectURL(){revoked++;}};
+window.MediaSource=class {
+  static isTypeSupported(mime){return mime.includes('avc1')&&mime.includes('mp4a');}
+  constructor(){media=this;this.readyState='open';}
+  addEventListener(name,fn){this[name]=fn;}
+  addSourceBuffer(){
+    return sourceBuffer={addEventListener(name,fn){this[name]=fn;},appendBuffer(b){assert.ok(b.byteLength);},remove(a,b){this.removed=[a,b];}};
+  }
+  endOfStream(){this.readyState='ended';}
+};
+const info={PlaySessionId:'1234',MediaSources:[{Id:'abc123',SupportsTranscoding:true,TranscodingUrl:'/videos/abc123/master.m3u8?api_key=quick-token',TranscodingSubProtocol:'http'}]};
+const playlist=['#EXTM3U','#EXT-X-PLAYLIST-TYPE:VOD','#EXT-X-MAP:URI="hls1/main/-1.mp4?api_key=quick-token"',
+  ...Array.from({length:20},(_,i)=>`#EXTINF:4.000000, nodesc\nhls1/main/${i}.mp4?api_key=quick-token&runtimeTicks=${i*40000000}&actualSegmentLengthTicks=40000000`),'#EXT-X-ENDLIST'].join('\n');
+function respondMedia(data){const r=reqs.at(-1);r.response=data;r.status=200;r.onload();}
+function startVideo(){
+  key(13,'Enter');
+  const r=reqs.at(-1);
+  assert.equal(r.url,base+'/Items/abc123/PlaybackInfo');
+  assert.equal(JSON.parse(r.data).EnableDirectPlay,false);
+  reply(r,200,info);
+  assert.match(reqs.at(-1).url,/\/Videos\/abc123\/main\.m3u8\?/);
+}
+// Jellyfin 12.4 may leave the protocol enum at its default on local sources.
+key(13,'Enter');
+reply(reqs.at(-1),200,{...info,MediaSources:[{...info.MediaSources[0],TranscodingUrl:'/videos/abc123/stream.mp4'}]});
+assert.match(elements.message.textContent,/Transcoding/);
+startVideo();
+respondMedia(playlist.replace('hls1/main/0.mp4','https://foreign.test/0.mp4'));
+assert.match(elements.message.textContent,/Playlist/);
+assert.ok(reqs.every(r=>!r.url.includes('foreign.test')));
+key(13,'Enter');const loading=reqs.at(-1);key(461,'Back');reply(loading,200,info);
+assert.equal(document.activeElement,play());assert.equal(reqs.at(-1),loading,'no late launch');
+startVideo();respondMedia(playlist);media.sourceopen();
+assert.equal(video.src,'blob:local');
+assert.equal(key(36,'Home').prevented,false,'do not swallow unrelated system keys');
+assert.equal(key(175,'VolumeUp').prevented,false);
+assert.match(reqs.at(-1).url,/\/hls1\/main\/-1\.mp4\?/);
+function append(){respondMedia(new ArrayBuffer(16));sourceBuffer.updateend();}
+append();assert.match(reqs.at(-1).url,/\/3\.mp4\?/,'resume requests only the relevant fragment');
+append();assert.equal(video.currentTime,12);
+assert.ok(!reqs.some(r=>r.url.endsWith('/Sessions/Playing')));
+video.onplaying();
+assert.equal(reqs.at(-1).url,base+'/Sessions/Playing');
+assert.equal(JSON.parse(reqs.at(-1).data).PositionTicks,120000000);
+reply(reqs.at(-1),204,null);
+key(13,'Enter');assert.equal(video.paused,true);key(179,'MediaPlayPause');assert.equal(video.paused,false);
+video.buffered={length:1,start:()=>12,end:()=>32};
+key(39,'ArrowRight');assert.equal(video.currentTime,22);key(37,'ArrowLeft');assert.equal(video.currentTime,12);
+const inFlight=reqs.find(r=>r.url.includes('/4.mp4?'));
+inFlight.response=new ArrayBuffer(16);inFlight.status=200;inFlight.onload();
+const count=reqs.length;
+sourceBuffer.updateend();
+assert.equal(reqs.length,count,'stop buffering at 16+ seconds ahead');
+key(37,'ArrowLeft');assert.equal(video.currentTime,2);
+assert.deepEqual(sourceBuffer.removed,[0,80],'discard stale range on unbuffered seek');
+sourceBuffer.updateend();
+assert.match(reqs.at(-1).url,/\/0\.mp4\?/);
+key(27,'Escape');assert.equal(document.activeElement,play());assert.ok(revoked);
+assert.ok(reqs.some(r=>r.url.endsWith('/Sessions/Playing/Stopped')&&JSON.parse(r.data).PlaySessionId==='1234'));
+assert.ok(reqs.some(r=>r.method==='DELETE'&&/ActiveEncodings.*playSessionId=1234/.test(r.url)));
+assert.ok(reqs.every(r=>!/(quick-token|api_key)/i.test(r.url)));
+assert.ok(reqs.filter(r=>r.url.startsWith(base+'/Videos/')).every(r=>r.headers.Authorization.includes('quick-token')));
+assert.deepEqual([...fs.values()],[JSON.stringify({server:base})]);
+startVideo();respondMedia(playlist);media.sourceopen();video.error={code:4};video.onerror();
+assert.match(elements.message.textContent,/Videofehler 4/);
+assert.equal(document.activeElement,play());
+const beforeUnsupported=reqs.length;
+window.MediaSource=undefined;
+key(13,'Enter');
+assert.match(elements.message.textContent,/MSE/);
+assert.equal(reqs.length,beforeUnsupported);
+console.log('Login, remote navigation, catalogue and playback tests passed');

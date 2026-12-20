@@ -36,9 +36,13 @@
     this.user = null;
   }
   Jellyfin.normalize = normalize;
-  Jellyfin.prototype.request = function (method, path, values, body, callback, publicRequest) {
-    if (!/^\/[A-Za-z0-9_{}\/-]+$/.test(path) || path.indexOf('//') !== -1) {
+  Jellyfin.prototype.request = function (method, path, values, body, callback, publicRequest, responseType) {
+    if (!/^\/[A-Za-z0-9_{}\/-]+(?:\.(?:mp4|m3u8))?$/.test(path) || path.indexOf('//') !== -1) {
       throw failure('path', 'Ungültiger API-Pfad.');
+    }
+    if (!publicRequest && !/^https:\/\//i.test(this.base)) {
+      callback(failure('url', 'Anmeldung und Wiedergabe erfordern HTTPS.'));
+      return null;
     }
     var self = this;
     var xhr = new root.XMLHttpRequest();
@@ -49,10 +53,11 @@
       callback(error, data);
     }
     xhr.open(method, self.base + path + query(values), true);
-    xhr.timeout = 12000;
+    xhr.timeout = responseType ? 30000 : 12000;
+    if (responseType) xhr.responseType = responseType;
     if (!publicRequest) {
       var auth = 'MediaBrowser Client="Jellyfin Firefox OS", Device="Panasonic TV", DeviceId="' +
-        self.deviceId + '", Version="0.3.0"';
+        self.deviceId + '", Version="0.4.0"';
       if (self.token) auth += ', Token="' + quoted(self.token) + '"';
       xhr.setRequestHeader('Authorization', auth);
     }
@@ -62,13 +67,14 @@
         done(failure('http', 'Serverantwort HTTP ' + xhr.status, xhr.status));
         return;
       }
+      if (responseType) { done(null, xhr.response); return; }
       var data = null;
       try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null; }
       catch (e) { done(failure('json', 'Keine Jellyfin-JSON-Antwort. Proxy oder Anmeldeseite prüfen.')); return; }
       done(null, data);
     };
     xhr.onerror = function () { done(failure('network', 'Keine Serverantwort lesbar. Ursache unbekannt (Netzwerk, Zertifikat oder CORS). Serveradresse und TV-Uhrzeit prüfen.')); };
-    xhr.ontimeout = function () { done(failure('timeout', 'Server antwortet nicht innerhalb von 12 Sekunden.')); };
+    xhr.ontimeout = function () { done(failure('timeout', 'Zeitüberschreitung bei der Serveranfrage.')); };
     xhr.onabort = function () { done(failure('abort', 'Anfrage abgebrochen.')); };
     try { xhr.send(body === null ? null : JSON.stringify(body)); }
     catch (e) { done(failure('network', 'Anfrage konnte nicht gesendet werden.')); }

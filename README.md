@@ -1,7 +1,15 @@
 # Jellyfin für Firefox OS TV
 
 Unabhängiger, inoffizieller Client für den Panasonic TX-55EXW584 (2017).
-**Stand: erste TV-Installation bestätigt; Jellyfin-Anmeldung und Video noch nicht verifiziert.** Gecko 34.0 / B2G 2.1 auf ARM, 1920×1080. Der eigenständige Client enthält Serververbindung, Login, Bibliotheken, Suche, Detailansichten und Fernbedienungsnavigation. Wiedergabe bleibt ausdrücklich gesperrt: der lokale H.264/AAC-Probeclip scheiterte auf dem TV mit MediaError 4.
+**Stand: Anmeldung am TV mit 0.3.0 vom Besitzer bestätigt. Player 0.4.0 lokal getestet, noch nicht auf dem TV installiert.** Gecko 34.0 / B2G 2.1 auf ARM, 1920×1080. Der eigenständige Client enthält Serververbindung, Login, Bibliotheken, Suche, Detailansichten und Fernbedienungsnavigation.
+
+## Experimenteller Player (0.4.0)
+
+Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. OK bzw. Play/Pause wechselt zwischen Wiedergabe und Pause, ←/→ springen zehn Sekunden, Zurück oder Stop beendet den Player. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin; die Übernahme der Position durch einen echten Server ist noch nicht geprüft.
+
+Erfordert HTTPS, Transcoding-Berechtigung und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Das feste HLS-Profil fordert bis zu 720p/30, 3 Mbit/s Video und AAC-Stereo an. Der Server muss dabei auch für kompatible Dateien transcodieren. Kein Direct Play, Live-TV, Untertitel- oder Tonspurwechsel. Der Client fordert nur eigene Jellyfin-Pfade mit Authorization-Header an und übernimmt keine URLs mit Zugangsdaten aus der Serverantwort. Siehe [Player-Plan](docs/plans/2026-12-20-player.md).
+
+Optionaler Decodertest nach `nix build`: `node tests/playback.mjs` mit FFmpeg (libx264) und Chrome bzw. Chromium mit H.264/AAC-Unterstützung (`CHROME` kann den Browserpfad vorgeben). Der Test erzeugt stumme Browserwiedergabe mit synthetischen Video- und Audiospuren, lokalem Loopback-Server und temporärem Profil. Er prüft echte MSE-Wiedergabe, nicht die Jellyfin-Installation, Tonausgabe oder den Panasonic-Decoder.
 
 ## Bauen und prüfen
 
@@ -84,11 +92,11 @@ Das Update derselben App-ID wurde über die bereits aktive Debugging-Verbindung 
 | Fähigkeiten | Diagnosefeld fotografieren. „–“ = keine Zusage, „?“ = nicht ermittelbar. Angaben von `canPlayType` und MSE sind keine Dekodiernachweise. Pfeilfunktionen werden in einem getrennten Skript getestet. |
 | Persistenz | WebIDE trennen, App schließen und aus dem Launcher erneut öffnen. Devtools am TV abschalten, erneut testen, dann nach einem Neustart wiederholen. Status getrennt notieren. |
 
-Die Serveradresse wird am TV eingegeben. Der Verbindungstest scheiterte dort ohne lesbare HTTP-Antwort. Vom Mac aus gelangen TLS 1.2, `/System/Info/Public` mit TV-App-Origin und die CORS-Vorabfragen für Quick Connect. Die Serverkette ist mit dem historischen Zertifikatsbestand von Firefox 34 nicht verifizierbar (fehlendes ISRG Root X1), wohl aber mit Firefox 52. Das ist ein Hinweis, **kein Nachweis** für den Panasonic-Zertifikatsspeicher. Details im [Testprotokoll](docs/journal/2026-12-20-first-tv-install.md). TLS-Prüfung nicht abschalten und keine Zugangsdaten per HTTP senden.
+Die Serveradresse wird am TV eingegeben. Der ursprüngliche Verbindungstest scheiterte dort ohne lesbare HTTP-Antwort. Nach dem Wechsel auf einen separaten HTTPS-Zugang meldete der Besitzer eine erfolgreiche Anmeldung. Vom Mac aus gelangen TLS 1.2, `/System/Info/Public` mit TV-App-Origin und die CORS-Vorabfragen für Quick Connect. Die Serverkette ist mit dem historischen Zertifikatsbestand von Firefox 34 nicht verifizierbar (fehlendes ISRG Root X1), wohl aber mit Firefox 52. Das ist ein Hinweis, **kein Nachweis** für den Panasonic-Zertifikatsspeicher. Details im [Testprotokoll](docs/journal/2026-12-20-first-tv-install.md). TLS-Prüfung nicht abschalten und keine Zugangsdaten per HTTP senden.
 
-Auf dem Panasonic wurde 0.2.1 mit vertikalem Formular und simulierten Pfeil- und OK-Tasten getestet. Der Debugger meldete `about:blank`, obwohl die App selbst `/client.html` anzeigte. Der überarbeitete Footer für 585 Pixel Höhe und Quick Connect sind bislang nur lokal getestet.
+Auf dem Panasonic wurde 0.2.1 mit vertikalem Formular und simulierten Pfeil- und OK-Tasten getestet. Der Debugger meldete `about:blank`, obwohl die App selbst `/client.html` anzeigte. Der überarbeitete Footer für 585 Pixel Höhe und Quick Connect sind mit 0.3.0 installiert; die verwendete Anmeldemethode ist nicht bestätigt.
 
-Der Probeclip lieferte aus `app://` im XHR die erwarteten 629006 Bytes, wurde aber als `application/xml` klassifiziert; ein `video/mp4`-Blob scheiterte ebenso. Ein unaufgeforderter HTTP-LAN-Gegenversuch am Mac war durch die macOS-Firewall blockiert; Firewall und Serverkonfiguration wurden nicht verändert. Direct Play, Remux und Transcoding bleiben daher deaktiviert. Kein Chromecast, DLNA oder Multicast.
+Der Probeclip lieferte aus `app://` im XHR die erwarteten 629006 Bytes, wurde aber als `application/xml` klassifiziert; ein `video/mp4`-Blob scheiterte ebenso. Ein unaufgeforderter HTTP-LAN-Gegenversuch am Mac war durch die macOS-Firewall blockiert; Firewall und Serverkonfiguration wurden nicht verändert. Der experimentelle Player nutzt stattdessen segmentierte Wiedergabe über MediaSource. Kein Chromecast, DLNA oder Multicast.
 
 ## Quellen und Lizenz
 

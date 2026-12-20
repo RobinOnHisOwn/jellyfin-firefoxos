@@ -6,6 +6,7 @@
   var generation = 0;
   var activeRequest = null;
   var quickExpiry = null;
+  var player = null;
 
   function text(id, value) { var node = document.getElementById(id); if (node) node.textContent = value; }
   function fail(error) { text('message', error && error.message ? error.message : 'Unbekannter Fehler'); }
@@ -264,9 +265,42 @@
           rows(content, 'Staffeln', seasons, '', episodes);
         });
       } else if (item.Type === 'Season') episodes(item);
-      else content.appendChild(node('p', 'notice', 'Wiedergabe bleibt aus: Direct Play und serverseitiges Transcoding sind auf diesem Fernseher noch nicht verifiziert.'));
+      else if (item.Type === 'Movie' || item.Type === 'Episode') {
+        var resume = item.UserData && item.UserData.PlaybackPositionTicks / 10000000;
+        var start = resume > 0 && isFinite(resume) ? resume : 0;
+        var play = node('button', 'button primary', start ? 'Fortsetzen' : 'Abspielen');
+        play.id = 'play';
+        play.onclick = function () { launch(client, item, start); };
+        content.appendChild(play);
+        if (start) {
+          var restart = node('button', 'button', 'Von vorn');
+          restart.onclick = function () { launch(client, item, 0); };
+          content.appendChild(restart);
+        }
+        play.focus();
+      }
     });
   }
+  function launch(client, item, start) {
+    if (player) return;
+    generation++;
+    root.innerHTML = '';
+    var screen = node('div', 'player');
+    var video = node('video');
+    var controls = node('div', 'controls');
+    var status = node('strong');
+    controls.appendChild(status);
+    controls.appendChild(node('span', '', 'OK: Pause / Weiter  ·  ← / →: 10 s  ·  Zurück: Beenden'));
+    screen.appendChild(video); screen.appendChild(controls); root.appendChild(screen);
+    screen.tabIndex = -1; screen.focus();
+    player = window.JellyfinPlayer(client, item, start, video, status, function (error) {
+      player = null;
+      detail(item);
+      if (error) text('message', error);
+    });
+    player.open();
+  }
+  window.addEventListener('pagehide', function () { if (player) player.stop(); });
   function episodes(season) {
     authenticated(function (client, current) {
       var content = document.getElementById('content');
@@ -326,6 +360,10 @@
   var directions = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'];
   document.addEventListener('keydown', function (event) {
     var key = event.key; var code = event.keyCode;
+    if (player) {
+      if (player.key(code, key)) event.preventDefault();
+      return;
+    }
     var active = document.activeElement;
     var ok = key === 'Enter' || code === 13;
     var back = key === 'Escape' || key === 'BrowserBack' || code === 27 || code === 461;
@@ -338,7 +376,9 @@
     if (back || key === 'Backspace' || code === 8) {
       event.preventDefault(); if (root._back) root._back(); return;
     }
-    if (key === 'MediaPlayPause' || code === 179) { event.preventDefault(); text('message', 'Wiedergabe ist noch nicht freigegeben.'); return; }
+    if ((key === 'MediaPlayPause' || code === 179) && document.getElementById('play')) {
+      event.preventDefault(); document.getElementById('play').click(); return;
+    }
     if (ok && active && (active.tagName === 'BUTTON' || active.className === 'field')) {
       event.preventDefault(); active.click(); return;
     }

@@ -31,7 +31,10 @@ h2 { margin: 24px 0 12px; font-size: 26px; }
 .cardtitle, .cardmeta { display: block; margin-top: 8px; }
 .cardmeta { color: #b7c3d5; font-size: 18px; }
 .overview { max-width: 850px; padding: 20px; background: rgba(11,16,32,.82); }
-.notice { max-width: 760px; padding: 20px; border-left: 4px solid #e8ad61; background: rgba(11,16,32,.9); }
+.player { position: fixed; z-index: 5; top: 0; right: 0; bottom: 0; left: 0; background: #000; }
+.player video { width: 100%; height: 100%; }
+.player .controls { position: absolute; bottom: 5%; left: 5%; right: 5%; padding: 20px; background: rgba(0,0,0,.8); font-size: 24px; }
+.player .controls strong { display: block; color: #53e3c9; }
 .pairing { max-width: 760px; margin-bottom: 16px; }
 .code { display: block; font-size: 64px; letter-spacing: 10px; color: #53e3c9; margin: 16px 0; }
 @media (max-height: 940px) {

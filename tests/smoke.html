@@ -89,6 +89,21 @@
     finish.status = 200; finish.responseText = login.responseText; finish.onload();
     check(/UserViews/.test(requests[0].url), 'Quick Connect opens catalogue');
     check(!/synthetic-only|synthetic-ticket|123456/.test(JSON.stringify(localStorage)), 'no saved credentials');
+    var resume = requests[1];
+    resume.status = 200;
+    resume.responseText = '{"Items":[{"Id":"abc123","Type":"Movie","Name":"Demo"}]}';
+    resume.onload();
+    document.querySelector('.card').click();
+    check(document.activeElement.id === 'play', 'play receives focus');
+    check(document.activeElement.getBoundingClientRect().width > 0, 'visible play control');
+    press('Enter');
+    if (document.querySelector('.player video')) {
+      check(/PlaybackInfo$/.test(requests[requests.length - 1].url), 'negotiates before playback');
+      press('Escape');
+    } else {
+      check(/MSE/.test(document.getElementById('message').textContent), 'unsupported MSE message');
+    }
+    check(document.activeElement.id === 'play', 'restore focus after player');
     // The TV viewport shrinks to 585px while entering text.
     var frame = document.createElement('iframe');
     frame.style.border = 'none';
@@ -104,7 +119,7 @@
       editor.focus(); editor.blur();
       setTimeout(function () {
         check(doc.activeElement === editor.parentNode, 'blur restores username selection');
-        document.title = 'CLIENT_OK layout-dpad-login-catalogue';
+        document.title = 'CLIENT_OK layout-dpad-login-catalogue-player';
       }, 50);
     };
     frame.src = 'client.html?short';

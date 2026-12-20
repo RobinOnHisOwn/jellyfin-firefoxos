@@ -39,4 +39,21 @@ assert.match(result.message,/Ursache unbekannt/);assert.doesNotMatch(result.mess
 api.publicInfo(e=>{result=e;});req=calls.at(-1);req.status=401;req.responseText='';req.onload();assert.equal(result.status,401);
 assert.throws(()=>api.get('https://elsewhere.test/',{},()=>{}));
 assert.throws(()=>api.get('/../other',{},()=>{}));
+const plain = new Jellyfin('http://example.test', 'tv');
+const before = calls.length;
+plain.login('user', 'synthetic', error => { result = error; });
+assert.equal(calls.length, before, 'never send a password over HTTP');
+assert.match(result.message, /HTTPS/);
+plain.startQuickConnect(error => { result = error; });
+assert.equal(calls.length, before);
+api.token = 'synthetic';
+for (const [path, type, value] of [['/Videos/abc/main.m3u8','text','#EXTM3U'], ['/Videos/abc/hls1/main/-1.mp4','arraybuffer',new ArrayBuffer(8)]]) {
+  api.request('GET', path, {}, null, (e,d) => { result = {e,d}; }, false, type);
+  req = calls.at(-1);
+  assert.equal(req.responseType, type);
+  assert.match(req.headers.Authorization, /Token="synthetic"/);
+  req.response = value; req.status = 200; req.onload();
+  assert.equal(result.d, value);
+}
+assert.throws(() => api.get('/Videos/../main.m3u8', {}, () => {}));
 console.log('API transport and authentication tests passed');
