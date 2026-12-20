@@ -1,12 +1,114 @@
 <!-- Appended to a disposable copy only. Never packaged for the TV. -->
 <script>
-  window.onerror = function (message) { document.title = 'PROBE_ERROR ' + message; };
-  document.title = 'PROBE_START';
-  var right = new KeyboardEvent('keydown', { key: 'ArrowRight' });
-  document.dispatchEvent(right);
-  document.title = 'PROBE_FOCUS ' + document.activeElement.id + ' ' + right.key;
-  if (document.activeElement.id === 'skip' &&
-      document.getElementById('details').textContent.indexOf('MSE:') !== -1) {
-    document.title = 'PROBE_OK';
+(function () {
+  if (window !== window.top) return;
+  window.onerror = function (message) { document.title = 'SMOKE_ERROR ' + message; };
+  function check(condition, message) { if (!condition) throw new Error(message); }
+  function press(key) {
+    var event = new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true });
+    document.activeElement.dispatchEvent(event);
   }
+  try {
+    if (document.getElementById('skip')) {
+      press('ArrowRight');
+      check(document.activeElement.id === 'skip', 'probe focus');
+      check(document.getElementById('details').textContent.indexOf('MSE:') !== -1, 'probe diagnostics');
+      document.title = 'PROBE_OK';
+      return;
+    }
+    var server = document.getElementById('server');
+    var user = document.getElementById('username');
+    var password = document.getElementById('password');
+    var form = server.form;
+    var buttons = form.querySelectorAll('button');
+    check(document.activeElement === server.parentNode && server.parentNode.className === 'field', 'initial selection without keyboard');
+    var inputFocusCount = 0;
+    form.addEventListener('focus', function (event) { if (event.target.tagName === 'INPUT') inputFocusCount++; }, true);
+    check(password.type === 'password', 'masked password');
+    var controls = [server, buttons[0], buttons[1], user, password, buttons[2]];
+    var previous = null;
+    for (var i = 0; i < controls.length; i++) {
+      var box = controls[i].getBoundingClientRect();
+      check(box.width >= 240 && box.height >= 44, 'usable control size ' + i);
+      check(box.left >= 0 && box.right <= innerWidth, 'horizontal clipping ' + i);
+      check(box.bottom < document.querySelector('.help').getBoundingClientRect().top, 'footer overlap ' + i);
+      if (previous) check(box.top - previous.bottom >= 8, 'vertical spacing ' + i);
+      previous = box;
+    }
+    check(document.querySelectorAll('label[for]').length === 3, 'visible field labels');
+    press('ArrowDown'); check(document.activeElement === buttons[0], 'down to connection test');
+    press('ArrowDown'); check(document.activeElement.id === 'quick', 'down to Quick Connect');
+    press('ArrowDown'); check(document.activeElement === user.parentNode, 'down to username');
+    press('ArrowDown'); check(document.activeElement === password.parentNode, 'down to password');
+    press('ArrowUp'); check(document.activeElement === user.parentNode, 'up to username');
+    check(inputFocusCount === 0, 'navigation does not focus native inputs');
+    press('Enter'); check(document.activeElement === user, 'OK begins editing');
+    user.value = 'demo'; press('ArrowLeft'); check(document.activeElement === user, 'left preserves text editing');
+    press('Enter'); check(document.activeElement === user.parentNode, 'Done stays on username');
+    press('ArrowDown'); press('Enter'); check(document.activeElement === password, 'edit password');
+    press('Escape'); check(document.activeElement === password.parentNode, 'Back ends edit without leaving');
+    buttons[0].focus(); press('Enter');
+    check(document.getElementById('message').textContent.length > 0, 'OK activates test');
+    // Synthetic server only: no TV, external server or real credentials.
+    var requests = [];
+    window.XMLHttpRequest = function () {
+      this.open = function (method, url) { this.url = url; };
+      this.setRequestHeader = function () {};
+      this.abort = function () { if (this.onabort) this.onabort(); };
+      this.send = function () { requests.push(this); };
+    };
+    server.value = 'https://offline.example.test'; password.value = 'synthetic';
+    buttons[2].focus(); press('Enter');
+    check(requests.length === 1, 'OK submits login once');
+    var login = requests.shift();
+    login.status = 200;
+    login.responseText = '{"User":{"Id":"demo","Name":"Offline demo"},"AccessToken":"synthetic-only"}';
+    login.onload();
+    check(password.value === '', 'password cleared');
+    check(document.activeElement === document.querySelector('.navbutton'), 'home receives focus');
+    var views = requests.shift(); views.status = 200;
+    views.responseText = '{"Items":[{"Id":"movies","Name":"Filme","CollectionType":"movies"},{"Id":"series","Name":"Serien","CollectionType":"tvshows"}]}';
+    views.onload();
+    var cards = document.querySelectorAll('.card');
+    check(cards.length === 2, 'offline library cards');
+    cards[0].focus(); press('ArrowRight'); check(document.activeElement === cards[1], 'right to next card');
+    press('ArrowLeft'); check(document.activeElement === cards[0], 'left to previous card');
+    press('Escape'); check(document.activeElement === document.getElementById('server').parentNode, 'back to settings');
+    requests.length = 0;
+    press('ArrowDown'); press('ArrowDown'); press('Enter');
+    var start = requests.shift();
+    check(/QuickConnect\/Initiate$/.test(start.url), 'Quick Connect initiation');
+    start.status = 200; start.responseText = '{"Code":"123456","Secret":"synthetic-ticket"}'; start.onload();
+    check(document.activeElement.id === 'approved', 'confirmation focus');
+    check(document.getElementById('quickCode').textContent === '123456', 'pairing code');
+    check(document.getElementById('root').textContent.indexOf('synthetic-ticket') === -1, 'secret not displayed');
+    press('ArrowDown'); check(document.activeElement.textContent === 'Abbrechen', 'cancel reachable');
+    press('ArrowUp'); press('Enter');
+    var finish = requests.shift();
+    check(/Users\/AuthenticateWithQuickConnect$/.test(finish.url), 'Quick Connect exchange');
+    finish.status = 200; finish.responseText = login.responseText; finish.onload();
+    check(/UserViews/.test(requests[0].url), 'Quick Connect opens catalogue');
+    check(!/synthetic-only|synthetic-ticket|123456/.test(JSON.stringify(localStorage)), 'no saved credentials');
+    // The TV viewport shrinks to 585px while entering text.
+    var frame = document.createElement('iframe');
+    frame.style.border = 'none';
+    frame.width = 1920;
+    frame.height = 585;
+    frame.onload = function () {
+      var doc = frame.contentDocument;
+      var submit = doc.querySelector('.settings .primary').getBoundingClientRect();
+      var footer = doc.querySelector('.help').getBoundingClientRect();
+      check(frame.contentWindow.innerHeight === 585, 'short viewport ' + frame.contentWindow.innerHeight);
+      check(submit.bottom + 7 < Math.min(585, footer.top), 'short viewport footer overlap');
+      var editor = doc.getElementById('username');
+      editor.focus(); editor.blur();
+      setTimeout(function () {
+        check(doc.activeElement === editor.parentNode, 'blur restores username selection');
+        document.title = 'CLIENT_OK layout-dpad-login-catalogue';
+      }, 50);
+    };
+    frame.src = 'client.html?short';
+    document.body.appendChild(frame);
+  } catch (error) { document.title = 'SMOKE_ERROR ' + error.message; }
+}());
 </script>

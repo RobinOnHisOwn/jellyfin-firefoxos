@@ -1,10 +1,7 @@
 # Jellyfin für Firefox OS TV
 
 Unabhängiger, inoffizieller Client für den Panasonic TX-55EXW584 (2017).
-**Stand: Kompatibilitätstest, noch kein Jellyfin-Login.** Der erste Build ist
-eine installierbare Firefox-OS-Paketstruktur ohne besondere Berechtigungen.
-Er lädt nichts aus dem Netz. Ob diese Firmware die Installation und den
-dauerhaften Start erlaubt, ist **offen**.
+**Stand: erste TV-Installation bestätigt; Jellyfin-Anmeldung und Video noch nicht verifiziert.** Gecko 34.0 / B2G 2.1 auf ARM, 1920×1080. Der eigenständige Client enthält Serververbindung, Login, Bibliotheken, Suche, Detailansichten und Fernbedienungsnavigation. Wiedergabe bleibt ausdrücklich gesperrt: der lokale H.264/AAC-Probeclip scheiterte auf dem TV mit MediaError 4.
 
 ## Bauen und prüfen
 
@@ -13,14 +10,30 @@ Mozilla-Archiv. Getesteter Entwicklungsrechner: Apple Silicon, macOS 27.2.1.
 Die Flake bietet auch Linux-Ausgaben an; deren Auswertung ist kein Laufzeittest.
 
 - `nix develop` stellt Node für die lokalen Tests bereit.
-- `nix build` erzeugt `result/app/` und `result/application.zip`. Nur darin
-  liegen auch die generierten PNG-Icons und der sechssekündige Testclip.
-- `nix flake check` prüft das entpackte ZIP, die Steuertasten, fehlende
-  Browser-APIs, Audio-/Videodekodierung mit FFmpeg und die Launcher-Konfiguration.
+- `nix build` erzeugt `result/app/` und `result/application.zip`. Der Launcher öffnet den Jellyfin-Client; der Offline-Gerätetest liegt unter `/index.html`.
+- `nix flake check` prüft ZIP und Icons, beide Oberflächen, ES5-Steuerung, XHR/Auth-Fehlerfälle und die lokale Testdatei mit FFmpeg.
 - `nix build --rebuild --no-link` vergleicht den App-Build mit dem vorhandenen Ergebnis.
 - `nix run .#webide -- --smoke` startet eine x86-64-Linux-VM ohne TV.
   Sie prüft die Weiterleitung per Echo, nicht den Firefox-Debugger auf dem TV.
   Das temporäre Testprofil hat keinen Zugriff auf das normale WebIDE-Profil.
+
+### Lokale UI-Entwicklung ohne Fernseher
+
+- `nix run path:.#webide -- --preview` öffnet nur den lokalen Client in der isolierten VM. QEMU erhält **keine Netzwerkkarte** und nutzt ein temporäres Profil (Snapshot), nicht das TV-Debuggerprofil. Keine echten Zugangsdaten eingeben. Dieser Modus dient Layout und Tastaturbedienung, nicht einem echten Server-Login.
+- `nix run path:.#webide -- --smoke` prüft im echten Firefox 45 Kontrollgrößen, Formularabstände, Footer-Überlappungen, sichtbare Labels, Pfeilnavigation, OK, synthetischen Login, Bibliothekskarten und Zurück. Alle Serverantworten dieses UI-Tests sind lokale Fixtures. Keine TV-IP und kein echter Server werden verwendet. Die Vorschau-Startargumente werden zusätzlich im Launcher-Test geprüft.
+- `nix flake check path:.` schließt auch noch nicht Git-erfasste neue Quelldateien ein; ein separater temporärer Git-Checkout ist nicht nötig.
+
+Pfeiltasten wählen Felder aus (türkis), ohne das native Eingabefeld zu fokussieren. **OK** beginnt die Bearbeitung (gelb). Jetzt gehören Pfeiltasten und Backspace der Texteingabe. OK oder Zurück beendet die Bearbeitung, ohne das Formular abzusenden. Auch nach Fokusverlust beim Schließen der Tastatur bleibt das Feld ausgewählt. Das gilt für Serveradresse, Benutzername, Passwort und Suche. Lokal mit simulierten Tasten geprüft; das Verhalten der Panasonic-Tastatur ist noch offen.
+
+**Testgrenze:** Firefox 45 auf Linux ist kein Emulator der TV-Firmware mit Gecko 34. Die lokalen Tests reduzieren TV-Rückfragen, ersetzen aber nicht die spätere gemeinsame Abnahme. Bis dahin keine erneuten TV-Aufrufe oder Updates.
+
+## Quick Connect (0.3.0, lokal getestet)
+
+1. Die HTTPS-Adresse des eigenen Servers eingeben und **Quick Connect** wählen.
+2. Auf einem dort bereits angemeldeten Gerät im Jellyfin-Profil **Quick Connect** öffnen, den sechsstelligen TV-Code eintragen und die Gerätefreigabe bestätigen.
+3. Am TV **Ich habe den Code bestätigt** wählen. Falls die Freigabe noch aussteht, nach der Bestätigung erneut drücken. **Abbrechen** oder Zurück beendet den lokalen Vorgang. Nach zehn Minuten einen neuen Code anfordern.
+
+Die manuelle Bestätigung vermeidet die Statusabfrage mit einem Geheimnis in der URL. Nur der Code wird angezeigt. Der Client übermittelt das temporäre Geheimnis im POST-Body und speichert nur die Serveradresse. Der Server muss vom TV aus erreichbar sein; Quick Connect löst keine TLS- oder CORS-Probleme. Keine echten Anmeldungen im alten Firefox oder bei aktiver Debugging-Sitzung.
 
 ## WebIDE und Installation
 
@@ -36,8 +49,7 @@ Die Flake bietet auch Linux-Ausgaben an; deren Auswertung ist kein Laufzeittest.
    zum angegebenen TV, TCP 52222. Den eigenen Verbindungsversuch am TV mit OK
    bestätigen. Bei Ablehnung, einem abweichenden Dienst oder fehlender
    Installationsfunktion stoppen. Keine Schutzmechanismen umgehen.
-4. Über **Open App → Open Packaged App** den Ordner **`/app` in der VM**
-   öffnen (im Dateidialog ggf. Strg+L). Nur „Jellyfin TV Probe“ auswählen.
+4. Für den grafischen Erstinstallationsweg über **Open App → Open Packaged App** den Ordner **`/app` in der VM** öffnen (im Dateidialog ggf. Strg+L). Der Client heißt „Jellyfin für Panasonic TV“.
    Keine System-App auswählen, ersetzen oder entfernen. Bei Namenskollision
    zuerst Identität klären. Validierung prüfen und **Install and Run** (▶)
    ausführen.
@@ -54,14 +66,11 @@ Erweiterungsupdates ab. Das [QEMU-Benutzernetz](https://www.qemu.org/docs/master
 nutzt `restrict=on`, ohne IPv6 oder Standardroute. Das ist keine Garantie
 gegen Schwachstellen. Die VM ist nicht für fremde Pakete gedacht.
 
-Bei Änderungen neu bauen und WebIDE wie oben starten. Das App-Verzeichnis
-wird aus dem aktuellen Build erneut als `/app` eingebunden. Für Aktualisierungen
-**denselben Projekteintrag in WebIDE** und das dedizierte Profil
+Bei Änderungen neu bauen und dieselbe App-ID beibehalten. Die aktuelle Debugging-Verbindung bleibt während der Arbeit bestehen; Updates gehen an den bestehenden eigenen App-Eintrag, niemals an System-Apps. Für WebIDE-Updates denselben Projekteintrag und das dedizierte Profil
 `~/.local/state/jellyfin-firefoxos/webide-45.img` weiterverwenden.
 WebIDE 45 speichert die zurückgegebene App-ID als `packagedAppOrigin`
 im Projekt (siehe `app-manager.js` in Mozillas `browser/omni.ja`).
-Bei fehlender Zuordnung nicht blind neu installieren: Duplikate sind möglich.
-Updates auf dem EXW584 sind noch nicht verifiziert.
+Das Update derselben App-ID wurde über die bereits aktive Debugging-Verbindung am Fernseher angenommen; ein Neustart und dauerhafter Start des aktualisierten Clients sind noch nicht bestätigt.
 
 ## Abnahme auf dem Fernseher
 
@@ -75,11 +84,11 @@ Updates auf dem EXW584 sind noch nicht verifiziert.
 | Fähigkeiten | Diagnosefeld fotografieren. „–“ = keine Zusage, „?“ = nicht ermittelbar. Angaben von `canPlayType` und MSE sind keine Dekodiernachweise. Pfeilfunktionen werden in einem getrennten Skript getestet. |
 | Persistenz | WebIDE trennen, App schließen und aus dem Launcher erneut öffnen. Devtools am TV abschalten, erneut testen, dann nach einem Neustart wiederholen. Status getrennt notieren. |
 
-Erst nach diesen Tests die Server-URL erfragen. Dann vom TV aus die über
-WireGuard geroutete Verbindung, Zertifikatskette, CORS und WebSocket prüfen.
-Eine Verbindung vom Mac beweist keine Erreichbarkeit vom Fernseher. Die
-Wiedergabeprofile für Direct Play, Remux und Transcoding erst nach echten
-Medientests festlegen. Kein Chromecast, DLNA oder Multicast nötig.
+Die Serveradresse wird am TV eingegeben. Der Verbindungstest scheiterte dort ohne lesbare HTTP-Antwort. Vom Mac aus gelangen TLS 1.2, `/System/Info/Public` mit TV-App-Origin und die CORS-Vorabfragen für Quick Connect. Die Serverkette ist mit dem historischen Zertifikatsbestand von Firefox 34 nicht verifizierbar (fehlendes ISRG Root X1), wohl aber mit Firefox 52. Das ist ein Hinweis, **kein Nachweis** für den Panasonic-Zertifikatsspeicher. Details im [Testprotokoll](docs/journal/2026-12-20-first-tv-install.md). TLS-Prüfung nicht abschalten und keine Zugangsdaten per HTTP senden.
+
+Auf dem Panasonic wurde 0.2.1 mit vertikalem Formular und simulierten Pfeil- und OK-Tasten getestet. Der Debugger meldete `about:blank`, obwohl die App selbst `/client.html` anzeigte. Der überarbeitete Footer für 585 Pixel Höhe und Quick Connect sind bislang nur lokal getestet.
+
+Der Probeclip lieferte aus `app://` im XHR die erwarteten 629006 Bytes, wurde aber als `application/xml` klassifiziert; ein `video/mp4`-Blob scheiterte ebenso. Ein unaufgeforderter HTTP-LAN-Gegenversuch am Mac war durch die macOS-Firewall blockiert; Firewall und Serverkonfiguration wurden nicht verändert. Direct Play, Remux und Transcoding bleiben daher deaktiviert. Kein Chromecast, DLNA oder Multicast.
 
 ## Quellen und Lizenz
 

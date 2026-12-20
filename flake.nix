@@ -42,6 +42,8 @@
         } ''
           unzip -q ${self.packages.${pkgs.stdenv.hostPlatform.system}.default}/application.zip
           node ${./tests/probe.mjs} .
+          JELLYFIN_TEST_APP=${./app} node ${./tests/api.mjs}
+          JELLYFIN_TEST_APP=${./app} node ${./tests/client.mjs}
           ffmpeg -v error -xerror -i clip.mp4 -map 0:v -map 0:a -f null -
           touch "$out"
         '';

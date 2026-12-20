@@ -1,0 +1,117 @@
+(function (root) {
+  'use strict';
+  function failure(code, message, status) {
+    var error = new Error(message);
+    error.code = code;
+    error.status = status || 0;
+    return error;
+  }
+  function normalize(value) {
+    if (typeof value !== 'string' || /[\s\\\\?#@%]/.test(value)) {
+      throw failure('url', 'Nur eine HTTP(S)-Serveradresse ohne Zugangsdaten, Query oder Fragment eingeben.');
+    }
+    var match = /^(https?):\/\/([a-z0-9.-]+|\[[a-f0-9:]+\])(?::([0-9]+))?(\/[^?#]*)?$/i.exec(value);
+    if (!match || (match[3] && (+match[3] < 1 || +match[3] > 65535)) ||
+        /(?:^|\/)\.{1,2}(?:\/|$)/.test(match[4] || '')) {
+      throw failure('url', 'Ungültige Serveradresse.');
+    }
+    return value.replace(/\/+$/, '');
+  }
+  function query(values) {
+    var parts = [];
+    Object.keys(values || {}).forEach(function (key) {
+      if (values[key] !== undefined && values[key] !== null) {
+        parts.push(encodeURIComponent(key) + '=' + encodeURIComponent(values[key]));
+      }
+    });
+    return parts.length ? '?' + parts.join('&') : '';
+  }
+  function quoted(value) {
+    return String(value).replace(/[\r\n"\\\\]/g, '');
+  }
+  function Jellyfin(base, deviceId) {
+    this.base = normalize(base);
+    this.deviceId = quoted(deviceId);
+    this.token = '';
+    this.user = null;
+  }
+  Jellyfin.normalize = normalize;
+  Jellyfin.prototype.request = function (method, path, values, body, callback, publicRequest) {
+    if (!/^\/[A-Za-z0-9_{}\/-]+$/.test(path) || path.indexOf('//') !== -1) {
+      throw failure('path', 'Ungültiger API-Pfad.');
+    }
+    var self = this;
+    var xhr = new root.XMLHttpRequest();
+    var finished = false;
+    function done(error, data) {
+      if (finished) return;
+      finished = true;
+      callback(error, data);
+    }
+    xhr.open(method, self.base + path + query(values), true);
+    xhr.timeout = 12000;
+    if (!publicRequest) {
+      var auth = 'MediaBrowser Client="Jellyfin Firefox OS", Device="Panasonic TV", DeviceId="' +
+        self.deviceId + '", Version="0.3.0"';
+      if (self.token) auth += ', Token="' + quoted(self.token) + '"';
+      xhr.setRequestHeader('Authorization', auth);
+    }
+    if (body !== null) xhr.setRequestHeader('Content-Type', 'application/json');
+    xhr.onload = function () {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        done(failure('http', 'Serverantwort HTTP ' + xhr.status, xhr.status));
+        return;
+      }
+      var data = null;
+      try { data = xhr.responseText ? JSON.parse(xhr.responseText) : null; }
+      catch (e) { done(failure('json', 'Keine Jellyfin-JSON-Antwort. Proxy oder Anmeldeseite prüfen.')); return; }
+      done(null, data);
+    };
+    xhr.onerror = function () { done(failure('network', 'Keine Serverantwort lesbar. Ursache unbekannt (Netzwerk, Zertifikat oder CORS). Serveradresse und TV-Uhrzeit prüfen.')); };
+    xhr.ontimeout = function () { done(failure('timeout', 'Server antwortet nicht innerhalb von 12 Sekunden.')); };
+    xhr.onabort = function () { done(failure('abort', 'Anfrage abgebrochen.')); };
+    try { xhr.send(body === null ? null : JSON.stringify(body)); }
+    catch (e) { done(failure('network', 'Anfrage konnte nicht gesendet werden.')); }
+    return xhr;
+  };
+  Jellyfin.prototype.publicInfo = function (callback) {
+    return this.request('GET', '/System/Info/Public', {}, null, callback, true);
+  };
+  Jellyfin.prototype.get = function (path, values, callback) {
+    return this.request('GET', path, values, null, callback);
+  };
+  Jellyfin.prototype.startQuickConnect = function (callback) {
+    return this.request('POST', '/QuickConnect/Initiate', {}, null, function (error, ticket) {
+      if (error && error.status === 401) error = failure('disabled', 'Quick Connect ist auf diesem Server deaktiviert.', 401);
+      if (!error && (!ticket || typeof ticket.Code !== 'string' || !/^\d{6}$/.test(ticket.Code) ||
+          typeof ticket.Secret !== 'string' || !ticket.Secret || ticket.Secret === ticket.Code)) {
+        error = failure('auth', 'Unvollständige Quick-Connect-Antwort.');
+      }
+      callback(error, error ? null : ticket);
+    });
+  };
+  Jellyfin.prototype.login = function (username, password, callback) {
+    return authenticate(this, '/Users/AuthenticateByName', { Username: username, Pw: password }, callback);
+  };
+  Jellyfin.prototype.finishQuickConnect = function (secret, callback) {
+    // Manual confirmation avoids putting the secret in the polling endpoint's URL.
+    return authenticate(this, '/Users/AuthenticateWithQuickConnect', { Secret: secret }, callback);
+  };
+  function authenticate(self, path, body, callback) {
+    return self.request('POST', path, {}, body,
+      function (error, data) {
+        if (!error && (!data || !data.User || !data.User.Id || typeof data.AccessToken !== 'string' || !data.AccessToken)) {
+          error = failure('auth', 'Unvollständige Jellyfin-Anmeldung.');
+        }
+        if (!error) { self.token = data.AccessToken; self.user = data.User; }
+        callback(error, data);
+      });
+  }
+  Jellyfin.prototype.logout = function (callback) {
+    var request;
+    try { request = this.request('POST', '/Sessions/Logout', {}, null, callback); }
+    finally { this.token = ''; this.user = null; }
+    return request;
+  };
+  root.Jellyfin = Jellyfin;
+}(window));

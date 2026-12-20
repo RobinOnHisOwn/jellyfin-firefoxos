@@ -9,7 +9,7 @@ const manifest = JSON.parse(read('manifest.webapp'));
 assert.equal(manifest.fullscreen, true);
 assert.equal(manifest.type, 'web');
 assert.equal(manifest.permissions, undefined);
-const html = read(manifest.launch_path.slice(1));
+const html = read('index.html');
 for (const [, file] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
   assert.ok(existsSync(dir + '/' + file), file);
 }

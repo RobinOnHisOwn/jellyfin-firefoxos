@@ -35,6 +35,11 @@ done
 openbox &
 export LD_LIBRARY_PATH=/firefox:@libs@
 /firefox/firefox -version
+if grep -qw preview /proc/cmdline; then
+  /firefox/firefox -no-remote -profile /root/profile -width 1280 -height 960 file:///app/client.html
+  umount /root/profile
+  poweroff -f
+fi
 /firefox/firefox -no-remote -profile /root/profile -chrome chrome://webide/content/webide.xul &
 browser=$!
 if grep -qw smoke /proc/cmdline; then
@@ -51,6 +56,22 @@ if grep -qw smoke /proc/cmdline; then
     if xdotool search --onlyvisible --name WebIDE >/dev/null &&
        xdotool search --onlyvisible --name PROBE_OK >/dev/null; then
       echo PROBE_OK
+      mkdir /tmp/client-profile
+      cp /etc/user.js /tmp/client-profile/user.js
+      cat /smoke.html >> /tmp/probe/client.html
+      /firefox/firefox -no-remote -profile /tmp/client-profile -width 1280 -height 960 file:///tmp/probe/client.html &
+      for j in $(seq 1 25); do
+        if xdotool search --onlyvisible --name CLIENT_OK >/dev/null; then
+          echo CLIENT_OK
+          break
+        fi
+        if xdotool search --onlyvisible --name SMOKE_ERROR >/dev/null; then
+          xdotool search --onlyvisible --name SMOKE_ERROR getwindowname %@
+          poweroff -f
+        fi
+        sleep 1
+      done
+      xdotool search --onlyvisible --name CLIENT_OK >/dev/null || { echo CLIENT_FAILED; poweroff -f; }
       echo WEBIDE_READY
       break
     fi
