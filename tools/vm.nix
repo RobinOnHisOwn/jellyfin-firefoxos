@@ -1,4 +1,4 @@
-{ pkgs, guest }:
+{ pkgs, guest, app }:
 let
   inherit (guest) busybox;
   kernel = guest.linuxPackages.kernel;
@@ -23,7 +23,9 @@ let
     ln -s ${busybox}/bin/sh bin/sh
     ln -s ${guest.glibc}/lib/ld-linux-x86-64.so.2 lib64/
     tar xf ${firefox}
+    cp -R ${app}/app ./app
     cp ${./user.js} etc/user.js
+    cp ${../tests/smoke.html} smoke.html
     cp ${./xorg.conf} etc/xorg.conf
     echo '<fontconfig><dir>${guest.dejavu_fonts}/share/fonts</dir><cachedir>/tmp/fonts</cachedir></fontconfig>' > etc/fonts.conf
     for m in ${drivers}; do
@@ -43,6 +45,7 @@ let
       cpio --null -o -H newc --reproducible >> "$out"
   '';
 in pkgs.writeShellScriptBin "webide" ''
+  export PATH=${pkgs.coreutils}/bin:$PATH
   exec ${pkgs.nodejs}/bin/node ${./webide.mjs} ${pkgs.qemu}/bin/qemu-system-x86_64 \
     ${kernel}/bzImage ${initrd} ${profile} ${if pkgs.stdenv.isDarwin then "/usr/bin/nc" else "${pkgs.netcat-openbsd}/bin/nc"} "$@"
 ''

@@ -38,9 +38,19 @@ export LD_LIBRARY_PATH=/firefox:@libs@
 /firefox/firefox -no-remote -profile /root/profile -chrome chrome://webide/content/webide.xul &
 browser=$!
 if grep -qw smoke /proc/cmdline; then
-  for i in $(seq 1 60); do
+  mkdir /tmp/test
+  cp /etc/user.js /tmp/test/
+  cp -R /app /tmp/probe
+  cat /smoke.html >> /tmp/probe/index.html
+  /firefox/firefox -no-remote -profile /tmp/test file:///tmp/probe/index.html &
+  for i in $(seq 1 30); do
     kill -0 "$browser" || break
-    if xdotool search --onlyvisible --name WebIDE; then
+    if [ "$i" = 25 ]; then
+      xdotool search --onlyvisible --name . getwindowname %@
+    fi
+    if xdotool search --onlyvisible --name WebIDE >/dev/null &&
+       xdotool search --onlyvisible --name PROBE_OK >/dev/null; then
+      echo PROBE_OK
       echo WEBIDE_READY
       break
     fi

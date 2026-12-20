@@ -1,0 +1,12 @@
+<!-- Appended to a disposable copy only. Never packaged for the TV. -->
+<script>
+  window.onerror = function (message) { document.title = 'PROBE_ERROR ' + message; };
+  document.title = 'PROBE_START';
+  var right = new KeyboardEvent('keydown', { key: 'ArrowRight' });
+  document.dispatchEvent(right);
+  document.title = 'PROBE_FOCUS ' + document.activeElement.id + ' ' + right.key;
+  if (document.activeElement.id === 'skip' &&
+      document.getElementById('details').textContent.indexOf('MSE:') !== -1) {
+    document.title = 'PROBE_OK';
+  }
+</script>

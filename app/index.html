@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jellyfin TV Probe</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header><span>OFFLINE · 01</span>Jellyfin TV Probe</header>
+  <main>
+    <section>
+      <video id="video" preload="metadata" src="clip.mp4"></video>
+      <p id="status" role="status">Bereit · H.264 + AAC</p>
+      <button id="play">Start / Pause</button>
+      <button id="skip">+2 s</button>
+      <button id="reset">Anfang</button>
+    </section>
+    <aside>
+      <h1>Gerätetest</h1>
+      <div id="details"></div>
+    </aside>
+  </main>
+  <footer><span id="key">Taste drücken</span>Pfeile: Auswahl · OK: Ausführen</footer>
+  <script src="arrow-test.js"></script>
+  <script src="probe.js"></script>
+</body>
+</html>

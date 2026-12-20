@@ -11,7 +11,7 @@ export function isTV(ip) {
 
 export function network(target, nc = 'nc') {
   const nic = 'user,model=e1000,restrict=on,ipv6=off,guestfwd=tcp:10.0.2.100:52222-cmd:';
-  if (target === '--smoke') return nic + '/bin/cat';
+  if (target === '--smoke') return nic + 'cat';
   if (!isTV(target)) throw new Error('Expected private IPv4 address of TV');
   return nic + nc + ' ' + target + ' 52222';
 }
