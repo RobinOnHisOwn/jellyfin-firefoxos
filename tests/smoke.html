@@ -15,7 +15,8 @@
     var style = window.getComputedStyle(element);
     var bg = style.backgroundColor.match(/\d+/g);
     var fg = style.color.match(/\d+/g);
-    check(+bg[1] > 180 && +fg[1] < 80 && parseFloat(style.outlineWidth) >= 3, 'clear selection on ' + (element.id || element.className || element.tagName) +
+    var contrast = element.className === 'card' ? +fg[1] > 220 && +bg[1] < 140 : +bg[1] > 180 && +fg[1] < 80;
+    check(contrast && parseFloat(style.outlineWidth) >= 3, 'clear selection on ' + (element.id || element.className || element.tagName) +
       ' windowFocus=' + document.hasFocus() + ' bg=' + style.backgroundColor + ' fg=' + style.color + ' outline=' + style.outlineWidth);
   }
   function press(key) {
@@ -91,11 +92,25 @@
     check(password.value === '', 'password cleared');
     check(document.activeElement === document.querySelector('.navbutton'), 'home receives focus');
     var views = requests.shift(); views.status = 200;
-    views.responseText = '{"Items":[{"Id":"movies","Name":"Filme","CollectionType":"movies"},{"Id":"series","Name":"Serien","CollectionType":"tvshows"}]}';
+    views.responseText = '{"Items":[{"Id":"movies","Name":"Filme und Dokumentationen für die ganze Familie – Sonderausgaben und Klassiker","ImageTags":{"Primary":"mock"},"CollectionType":"movies"},{"Id":"series","Name":"Serien","CollectionType":"tvshows"}]}';
     views.onload();
     var cards = document.querySelectorAll('.card');
     check(cards.length === 2, 'offline library cards');
-    cards[0].focus(); press('ArrowRight'); check(document.activeElement === cards[1], 'right to next card');
+    check(document.activeElement === cards[0], 'library selected on entry');
+    var libraryTitle = cards[0].querySelector('.cardtitle');
+    check(libraryTitle.scrollHeight <= libraryTitle.clientHeight + 1 &&
+      libraryTitle.getBoundingClientRect().bottom < cards[0].getBoundingClientRect().bottom, 'full library name');
+    var artBox = cards[0].querySelector('.art').getBoundingClientRect();
+    var captionTop = libraryTitle.getBoundingClientRect().top;
+    // Gecko 45 rounds the shared edge differently by 0.000015 CSS px.
+    check(artBox.height > 0 && artBox.bottom <= captionTop + 0.001,
+      'separate artwork and caption: image ' + artBox.top + ' to ' + artBox.bottom + ', caption ' + captionTop);
+    press('ArrowUp'); check(document.activeElement.textContent === 'Suche', 'up to search, not another library');
+    press('ArrowDown'); check(document.activeElement.parentNode === cards[0].parentNode, 'down to library rail');
+    cards[0].focus();
+    check(!/inset/.test(getComputedStyle(cards[0]).boxShadow), 'no focus stripe over text');
+    check(cards[0].getBoundingClientRect().width > innerWidth * .25, 'wide libraries');
+    press('ArrowRight'); check(document.activeElement === cards[1], 'right to next card');
     press('ArrowLeft'); check(document.activeElement === cards[0], 'left to previous card');
     selected(cards[0]);
     var rail = cards[0].parentNode;
@@ -104,7 +119,8 @@
     check(document.activeElement === rail.lastChild, 'right stays in the media row');
     var edge = rail.lastChild.getBoundingClientRect();
     check(edge.right <= rail.getBoundingClientRect().right - 5, 'card focus ring not clipped');
-    check(edge.bottom <= innerHeight - 5, 'selected card not cut off');
+    check(edge.bottom <= innerHeight * .95, 'selected card inside TV safe area');
+    check(edge.right <= innerWidth * .95, 'right edge inside TV safe area');
     press('ArrowRight'); check(document.activeElement === rail.lastChild, 'no diagonal jump at row boundary');
     cards[0].focus(); press('Enter');
     var page = requests.pop();
@@ -143,15 +159,20 @@
     resume.onload();
     document.querySelector('.card').click();
     check(document.activeElement.id === 'play', 'play receives focus');
+    check(document.querySelector('.top').getBoundingClientRect().top >= innerHeight * .05, 'detail header safe');
     var detail = document.getElementById('content');
-    check(window.getComputedStyle(detail).textAlign === 'center', 'centered detail actions');
+    check(detail.querySelector('h1').textContent === 'Demo', 'detail heading');
     var heading = document.querySelector('.title');
     heading.textContent = new Array(90).join('W');
     check(document.documentElement.scrollWidth <= innerWidth, 'detail long title wraps');
     heading.textContent = 'Demo';
     check(document.activeElement.getBoundingClientRect().width > 0, 'visible play control');
     press('ArrowRight'); check(document.activeElement.id === 'quality', 'quality button reachable');
+    check(/Auto/.test(document.activeElement.textContent), 'Auto is the default');
+    press('Enter'); check(/1080p/.test(document.activeElement.textContent), 'fixed 1080p');
     press('Enter'); check(/720p/.test(document.activeElement.textContent), 'select 720p');
+    press('Enter'); check(/4K.*2160p/.test(document.activeElement.textContent), 'select 4K');
+    press('Enter'); check(/Auto/.test(document.activeElement.textContent), 'select Auto');
     press('Enter'); check(/1080p/.test(document.activeElement.textContent), 'select 1080p');
     press('ArrowLeft'); check(document.activeElement.id === 'play', 'return to play');
     press('Enter');
@@ -176,7 +197,7 @@
     check(document.activeElement.textContent === 'Beenden', 'menu wraps');
     selected(document.activeElement);
     var stopBox = document.activeElement.getBoundingClientRect();
-    check(stopBox.top >= 0 && stopBox.bottom <= innerHeight, 'focused menu item visible');
+    check(stopBox.top >= innerHeight * .05 && stopBox.bottom <= innerHeight * .95, 'focused menu item visible');
     press('Escape'); check(document.activeElement.className === 'player', 'close menu only');
     press('Escape'); check(document.activeElement.id === 'play', 'return to title');
     check(/1080p/.test(document.getElementById('quality').textContent), 'cancel keeps quality');
@@ -201,6 +222,9 @@
       for (var j = 0; j < widths.length; j++) {
         frame.width = widths[j]; frame.height = heights[j];
         frame.getBoundingClientRect();
+        var header = doc.querySelector('.top').getBoundingClientRect();
+        check(header.top >= heights[j] * .05 && header.left >= widths[j] * .05 &&
+          header.right <= widths[j] * .95, 'overscan-safe header ' + widths[j]);
         var area = doc.querySelector('.settings').getBoundingClientRect();
         var login = doc.querySelector('.settings .primary').getBoundingClientRect();
         check(area.width > previousWidth && area.left >= 8 && area.right <= widths[j] - 8, 'responsive form ' + widths[j]);

@@ -35,7 +35,7 @@
     var saved = load('jellyfin.playback');
     if (!saved || saved.server !== api.base || saved.userId !== api.user.Id) saved = {};
     playback = {
-      height: saved.height === 720 ? 720 : 1080,
+      height: window.TVQualities.some(function (q) { return q.value === saved.height; }) ? saved.height : 'auto',
       rate: [0.5, 0.75, 1, 1.25, 1.5, 2].indexOf(saved.rate) >= 0 ? saved.rate : 1,
       zoom: [1.25, 1.5].indexOf(saved.zoom) >= 0 ? saved.zoom : 1,
       after: ['Wiederholen', 'Nächste Folge'].indexOf(saved.after) >= 0 ? saved.after : 'Stopp',
@@ -145,7 +145,7 @@
     if (window.innerHeight > editHeight) lastField.focus();
     editHeight = window.innerHeight;
   });
-  function clear(title, back) {
+  function clear(title, back, isHome) {
     generation++;
     clearImages();
     window.clearTimeout(searchTimer);
@@ -157,14 +157,21 @@
     var header = node('header', 'top');
     var brand = node('strong', 'brand', 'Jellyfin');
     var titleNode = node('span', 'title', title);
+    var nav = node('nav', 'navigation');
     var settingsButton = node('button', 'navbutton', 'Server', settings);
-    header.appendChild(brand); header.appendChild(titleNode); header.appendChild(settingsButton);
+    if (isHome) {
+      header.className += ' home';
+      nav.appendChild(node('button', 'navbutton', 'Suche', function () { catalogue(); }));
+    }
+    nav.appendChild(settingsButton);
+    if (isHome) nav.appendChild(node('button', 'navbutton', 'Abmelden', signOut));
+    header.appendChild(brand); header.appendChild(titleNode); header.appendChild(nav);
     root.appendChild(header);
     var status = node('div', 'message', ''); status.id = 'message'; root.appendChild(status);
     var content = node('main', 'content'); content.id = 'content'; root.appendChild(content);
     var footer = node('footer', 'help', 'Pfeile: Auswählen  ·  OK: Öffnen oder bearbeiten  ·  Zurück: Eingabe beenden oder zurück'); root.appendChild(footer);
     if (back) root._back = back; else root._back = home;
-    settingsButton.focus();
+    nav.children[0].focus();
     return content;
   }
   function settings(address) {
@@ -287,39 +294,56 @@
     });
     images = [];
   }
-  function image(item, width, show) {
-    var tag = item.ImageTags && item.ImageTags.Primary;
+  function image(item, width, show, landscape) {
+    var backdrop = landscape && item.BackdropImageTags && item.BackdropImageTags[0];
+    var tag = backdrop || (item.ImageTags && item.ImageTags.Primary);
     if (!tag || !/^[a-z0-9_-]+$/i.test(item.Id || '') || !window.URL || !window.URL.createObjectURL) return;
     var image = {};
     images.push(image);
-    image.xhr = api.request('GET', '/Items/' + item.Id + '/Images/Primary',
+    image.xhr = api.request('GET', '/Items/' + item.Id + '/Images/' + (backdrop ? 'Backdrop/0' : 'Primary'),
       { maxWidth: width, maxHeight: width * 1.5, tag: tag }, null, function (error, blob) {
         image.xhr = null;
         if (image.closed || error || !blob || !blob.size || !/^image\/(jpeg|png|webp|gif)$/i.test(blob.type)) return;
         try { image.url = window.URL.createObjectURL(blob); }
         catch (e) { return; }
-        show(image.url);
+        show(image.url, backdrop);
       }, false, 'blob');
   }
-  function card(item, label, action) {
+  function card(item, layout, action) {
     var button = node('button', 'card'); button.type = 'button';
-    if (item.ImageTags && item.ImageTags.Primary) {
-      var poster = node('img'); poster.alt = ''; poster.style.display = 'none';
-      poster.onload = function () { this.style.display = 'block'; };
-      button.appendChild(poster);
-      image(item, 400, function (url) { poster.src = url; });
+    var title = item.Name || 'Ohne Titel';
+    var library = layout === 'library';
+    var wide = library || layout === 'resume' || item.Type === 'Episode';
+    var art = node('span', wide ? 'art wide' : 'art');
+    if (!library || item.ImageTags && item.ImageTags.Primary) button.appendChild(art);
+    image(item, wide ? 640 : 400, function (url, backdrop) {
+      // Jellyfin can draw the name into library art. Never crop it or put text over it.
+      if (library || wide && !backdrop && item.PrimaryImageAspectRatio < 1) art.style.backgroundSize = 'contain';
+      art.style.backgroundImage = 'url("' + url + '")';
+    }, wide && !library);
+    if (!library) {
+      var data = item.UserData || {};
+      var percent = data.PlayedPercentage || data.PlaybackPositionTicks / item.RunTimeTicks * 100;
+      if (data.Played) art.appendChild(node('span', 'watched', '✓'));
+      else if (isFinite(percent) && percent > 0) {
+        var progress = node('progress');
+        progress.setAttribute('aria-label', 'Fortschritt');
+        progress.max = 100; progress.value = Math.min(100, percent);
+        art.appendChild(progress);
+      }
     }
-    button.appendChild(node('strong', 'cardtitle', item.Name || 'Ohne Titel'));
-    button.appendChild(node('span', 'cardmeta', label || item.ProductionYear || item.Type || ''));
+    button.appendChild(node('strong', 'cardtitle', title));
+    if (!library) button.appendChild(node('span', 'cardmeta', item.SeriesName || item.ProductionYear || ''));
     button.onclick = function () { action(item); };
     return button;
   }
-  function rows(container, title, items, label, action) {
+  function rows(container, title, items, layout, action) {
     if (!items || !items.length) return;
     container.appendChild(node('h2', '', title));
     var row = node('section', 'row');
-    items.forEach(function (item) { row.appendChild(card(item, label, action)); });
+    items.forEach(function (item) { row.appendChild(card(item, layout, action)); });
     container.appendChild(row);
+    return row.children[0];
   }
   function fetchItems(client, current, path, values, callback) {
     return client.get(path, values, function (error, result) {
@@ -330,25 +354,27 @@
   }
   function home() {
     authenticated(function (client, current) {
-      var content = clear('Start · ' + (client.user.Name || ''), settings);
+      var content = clear(client.user.Name || '', settings, true);
+      var initial = document.activeElement;
+      // Preserve rail order even when the requests finish out of order.
+      var libraries = node('div', 'libraries'), resume = node('div', 'resume'), latest = node('div', 'latest');
+      content.appendChild(libraries); content.appendChild(resume); content.appendChild(latest);
       current = generation;
       text('message', 'Bibliotheken werden geladen …');
       activeRequest = client.get('/UserViews', { userId: client.user.Id }, function (error, data) {
         if (current !== generation) return;
         if (error) { fail(error); return; }
         var views = data && data.Items || [];
-        text('message', views.length ? 'Bibliotheken · ' + views.length : 'Noch keine Bibliotheken');
-        rows(content, 'Bibliotheken', views, 'Öffnen', function (view) { catalogue(view); });
+        text('message', views.length ? '' : 'Noch keine Bibliotheken');
+        var first = rows(libraries, 'Bibliotheken', views, 'library', function (view) { catalogue(view); });
+        if (first && document.activeElement === initial) first.focus();
       });
       fetchItems(client, current, '/UserItems/Resume', { userId: client.user.Id, limit: 12, fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
-        rows(content, 'Weiterschauen', items, 'Weiter', detail);
+        rows(resume, 'Weiterschauen', items, 'resume', detail);
       });
       fetchItems(client, current, '/Items', { userId: client.user.Id, limit: 12, recursive: true, includeItemTypes: 'Movie,Series', sortBy: 'DateCreated', sortOrder: 'Descending', fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
-        rows(content, 'Zuletzt hinzugefügt', items, '', detail);
+        rows(latest, 'Zuletzt hinzugefügt', items, '', detail);
       });
-      var search = node('button', 'button', 'Suche'); search.onclick = function () { catalogue(); }; content.appendChild(search);
-      var logout = node('button', 'button', 'Abmelden', signOut);
-      content.appendChild(logout);
     });
   }
   function catalogue(view, offset, selected, query) {
@@ -423,15 +449,16 @@
   }
   function detail(item, back) {
     authenticated(function (client, current) {
-      var content = clear(item.Name, back || home);
+      var content = clear(item.SeriesName || 'Details', back || home);
       content.className = 'content detail';
       current = generation;
       var body = item.Overview ? item.Overview.replace(/<[^>]*>/g, ' ') : '';
-      content.appendChild(node('p', 'overview', body));
+      content.appendChild(node('h1', '', item.Name || 'Ohne Titel'));
       content.appendChild(node('p', 'cardmeta', [item.ProductionYear, item.CommunityRating ? '★ ' + item.CommunityRating : '', item.RunTimeTicks ? Math.round(item.RunTimeTicks / 600000000) + ' min' : ''].filter(Boolean).join(' · ')));
-      image(item, 1000, function (url) {
-        content.style.backgroundImage = 'linear-gradient(90deg,#0b1020 15%,rgba(11,16,32,.65)),url("' + url + '")';
-      });
+      if (body) content.appendChild(node('p', 'overview', body));
+      image(item, 1600, function (url) {
+        content.style.backgroundImage = 'linear-gradient(90deg,#101014 5%,rgba(16,16,20,.84) 52%,rgba(16,16,20,.3)),url("' + url + '")';
+      }, true);
       if (item.Type === 'Series') {
         activeRequest = fetchItems(client, current, '/Shows/' + encodeURIComponent(item.Id) + '/Seasons', { userId: client.user.Id }, function (seasons) {
           rows(content, 'Staffeln', seasons, '', episodes);
@@ -449,11 +476,14 @@
           restart.onclick = function () { launch(client, item, 0); };
           content.appendChild(restart);
         }
-        var quality = node('button', 'button', 'Qualität: ' + playback.height + 'p');
+        var choices = window.TVQualities, index = 0;
+        choices.forEach(function (q, i) { if (q.value === playback.height) index = i; });
+        var quality = node('button', 'button', 'Qualität: ' + choices[index].label);
         quality.id = 'quality';
         quality.onclick = function () {
-          playback.height = playback.height === 1080 ? 720 : 1080;
-          quality.textContent = 'Qualität: ' + playback.height + 'p';
+          index = (index + 1) % choices.length;
+          playback.height = choices[index].value;
+          quality.textContent = 'Qualität: ' + choices[index].label;
           if (!rememberPlayback()) text('message', 'Einstellung gilt nur bis zum Neustart.');
         };
         content.appendChild(quality);
@@ -500,11 +530,14 @@
       var candidate = controls[i];
       var box = candidate.getBoundingClientRect();
       if (candidate.disabled || !box.width || !box.height) continue;
-      if (horizontal && active && active.parentNode &&
-          /^(row|results)$/.test(active.parentNode.className) && candidate.parentNode !== active.parentNode) continue;
       if (!first) first = candidate;
       if (candidate === active) { found = true; continue; }
       if (!origin) continue;
+      // Wrapped captions change centers, not the row a control belongs to.
+      if (active.parentNode && /^(row|results|navigation)$/.test(active.parentNode.className)) {
+        var sameRow = candidate.parentNode === active.parentNode;
+        if (horizontal !== sameRow) continue;
+      }
       var dx = (box.left + box.right - origin.left - origin.right) / 2;
       var dy = (box.top + box.bottom - origin.top - origin.bottom) / 2;
       var along = horizontal ? dx : dy;
@@ -519,7 +552,7 @@
   // Keep the entire selection ring visible inside media rails and the viewport.
   document.addEventListener('focus', function (event) {
     var active = event.target;
-    if (!active.getBoundingClientRect) return;
+    if (!active.getBoundingClientRect || active.className === 'player') return;
     var box = active.getBoundingClientRect();
     var parent = active.parentNode;
     while (parent && parent !== root) {
@@ -536,8 +569,9 @@
       parent = parent.parentNode;
     }
     box = active.getBoundingClientRect();
-    if (box.top < 12) window.scrollBy(0, box.top - 12);
-    else if (box.bottom > window.innerHeight - 12) window.scrollBy(0, box.bottom - window.innerHeight + 12);
+    var inset = Math.ceil(window.innerHeight * 0.06);
+    if (box.top < inset) window.scrollBy(0, box.top - inset);
+    else if (box.bottom > window.innerHeight - inset) window.scrollBy(0, box.bottom - window.innerHeight + inset);
   }, true);
   var directions = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'];
   document.addEventListener('keydown', function (event) {

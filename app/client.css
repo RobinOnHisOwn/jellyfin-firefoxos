@@ -1,34 +1,39 @@
 /* Gecko 34: size the TV interface in rem, without Grid, gap or clamp(). */
 * { box-sizing: border-box; }
-html { font: 16px/1.4 sans-serif; background: #0b1020; color: #eef4ff; }
+html { font: 16px/1.4 sans-serif; background: #101014; color: #f5f6fa; }
 @media (min-width: 1000px) and (min-height: 600px) { html { font-size: 18px; } }
 @media (min-width: 1500px) and (min-height: 900px) { html { font-size: 22px; } }
 @media (min-width: 2400px) and (min-height: 1200px) { html { font-size: 30px; } }
 @media (min-width: 3200px) and (min-height: 1800px) { html { font-size: 42px; } }
-body { margin: 0; padding: 2.5vh 4% 4vh; word-wrap: break-word; }
+body { margin: 0; padding: 6vh 6%; word-wrap: break-word; }
 #root { max-width: 80rem; margin: 0 auto; }
 button, input { font: inherit; color: inherit; min-height: 44px; max-width: 100%; padding: .5em .8em; border: 2px solid transparent; border-radius: .4em; }
-button { background: #1b2942; cursor: pointer; word-wrap: break-word; }
-.primary { background: #20534f; }
+button::-moz-focus-inner { border: 0; padding: 0; }
+button { -moz-appearance: none; background: #282932; cursor: pointer; word-wrap: break-word; }
+.primary { background: #006d94; }
 input { border-color: #53627a; background: #0b1325; }
 .field { max-width: 38rem; }
 .field input { display: block; width: 100%; }
 .field:focus { outline: none; }
-/* Keep the selection visible inside a scroller, even if it clips the outer ring. */
+/* Leave the label area untouched; rails reserve room for the outer focus ring. */
 button:focus, .field:focus input, input:focus {
-  background: #65edd6; color: #071726; border-color: #071726;
+  background-color: #65daff; color: #071726; border-color: #071726;
   outline: 3px solid #fff; outline-offset: 1px;
-  box-shadow: inset .32em 0 #071726;
 }
 button:focus .cardmeta { color: inherit; }
 .field:focus input::-moz-placeholder { color: #20394c; opacity: 1; }
 input:focus { background: #fff3cd; outline-color: #ffd17a; box-shadow: none; }
 
-.top { position: relative; min-height: 3.3rem; padding-right: 7rem; border-bottom: 1px solid #293650; }
-.brand { display: inline-block; color: #53e3c9; font-size: 1.55rem; margin-right: 1rem; }
-.title { display: inline-block; max-width: 100%; font-size: 1.25rem; }
-.navbutton { position: absolute; right: 0; top: 0; }
-.message { min-height: 1.6rem; color: #83eedc; }
+.top { position: relative; min-height: 3rem; padding-right: 7rem; }
+.top.home { padding-right: 21rem; }
+.brand { display: inline-block; font-size: 1.55rem; font-weight: normal; margin-right: 1.2rem; }
+.brand:before { content: ''; display: inline-block; width: 1.15em; height: 1.15em; vertical-align: -.2em; margin-right: .35em; background: url(icon128.png) center / contain no-repeat; }
+.title { display: inline-block; max-width: 100%; color: #c4c6cf; font-size: 1.1rem; }
+.navigation { position: absolute; right: 0; top: 0; }
+.navbutton { margin-left: .55rem; }
+.navbutton:not(:focus) { background: transparent; }
+.message { color: #72dcff; }
+.message:not(:empty) { padding: .35rem 0; }
 .content { padding: .5rem 0 1rem; background-position: center; background-size: cover; }
 .content > p:first-child { margin: 0 0 .8rem; color: #b7c3d5; }
 .connection { max-width: 38rem; margin: 0 auto; }
@@ -42,45 +47,76 @@ input:focus { background: #fff3cd; outline-color: #ffd17a; box-shadow: none; }
 .code { display: block; font-size: 2.8rem; letter-spacing: .12em; color: #53e3c9; margin: .6rem 0; }
 .help { border-top: 1px solid #293650; padding: .7rem 0; color: #aab6c9; font-size: .9rem; }
 
-h2 { margin: 1rem 0 .3rem; font-size: 1.3rem; }
+h2 { margin: .55rem 0 .25rem .35rem; font-size: 1.25rem; font-weight: normal; }
 .row, .results { white-space: nowrap; overflow-x: auto; padding: 8px 8px 16px; }
 .results > .button { margin-right: 1.3%; vertical-align: top; }
-.card { display: inline-block; vertical-align: top; white-space: normal; width: 15.5%; min-height: 6rem; padding: .6rem; margin-right: 1.3%; text-align: left; }
-.card img { display: block; max-width: 100%; max-height: 18vw; margin: 0 auto; background: #131d31; }
-.cardtitle, .cardmeta { display: block; margin-top: .35rem; }
-.cardtitle { line-height: 1.3; max-height: 2.6em; overflow: hidden; }
-.cardmeta { color: #b7c3d5; font-size: .9rem; }
-.detail { text-align: center; }
-.detail > .overview { margin: .6rem auto 1rem; text-align: left; }
-.detail > .cardmeta { margin: .6rem auto; }
-.overview { max-width: 42rem; padding: 1rem; background: rgba(11,16,32,.88); }
+.card {
+  display: inline-block; vertical-align: top; white-space: normal; width: 15.5%; min-height: 44px;
+  padding: 0; margin-right: 1.3%; text-align: left; background: transparent; border-radius: .35rem;
+}
+.card:focus { background-color: #242d3a; color: #fff; border-color: #00a4dc; }
+.cardtitle, .cardmeta { display: block; padding: .24em .35em; line-height: 1.35; }
+.cardtitle { font-weight: normal; }
+.card:not(:focus) .cardtitle, .cardmeta { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.cardmeta { color: #bbbdc9; font-size: .88rem; padding-top: 0; }
+.cardmeta:empty { display: none; }
+.art {
+  background-color: #272d40; background-image: linear-gradient(145deg,#334662,#222633);
+  background-size: cover; background-position: center; background-repeat: no-repeat; border-radius: .3rem;
+}
+.art { position: relative; display: block; padding-top: 150%; }
+.art.wide { padding-top: 56.25%; }
+.libraries .card, .resume .card { width: 32%; }
+.libraries .card {
+  min-height: 15.5vw; color: #fff;
+  background-image: linear-gradient(135deg,#374770,#191b29);
+}
+.libraries .card:nth-child(3n+2) { background-image: linear-gradient(135deg,#146075,#122338); }
+.libraries .card:nth-child(3n) { background-image: linear-gradient(135deg,#623f75,#231c31); }
+.libraries .card .cardtitle { white-space: normal; overflow: visible; padding: .4em .5em; }
+.libraries .card .cardtitle:only-child { text-align: center; font-size: 1.25rem; font-weight: bold; }
+.watched { position: absolute; right: .3em; top: .3em; width: 1.5em; text-align: center; border-radius: 50%; background: #007ea9; color: white; }
+progress { -moz-appearance: none; -webkit-appearance: none; border: 0; background: #515560; color: #00a4dc; }
+progress::-moz-progress-bar { background: #00a4dc; }
+progress::-webkit-progress-bar { background: #515560; }
+progress::-webkit-progress-value { background: #00a4dc; }
+.art progress { position: absolute; bottom: 0; left: 0; width: 100%; height: .32rem; }
+.detail { padding: 3% 2%; min-height: 56vh; }
+.detail h1 { margin: 0; font-size: 2rem; font-weight: normal; }
+.detail > .cardmeta { margin: .5rem 0; padding: 0; white-space: normal; color: #e4e6ed; }
+.overview { max-width: 42rem; margin: 1rem 0; text-shadow: 0 1px 3px black; }
+.detail .primary:before { content: '▶'; margin-right: .55em; }
 
 .player { position: fixed; z-index: 5; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: #000; }
 .player video { width: 100%; height: 100%; }
-.player .controls { position: absolute; bottom: 5%; left: 5%; right: 5%; padding: .9rem; background: rgba(0,0,0,.84); font-size: 1.1rem; }
-.player .controls strong { display: block; color: #53e3c9; }
+.player .controls { position: absolute; bottom: 0; left: 0; right: 0; padding: 6vh 6%; background: linear-gradient(transparent,rgba(0,0,0,.88) 32%); font-size: 1.1rem; }
+.player .controls strong { display: block; color: #72dcff; }
 .player .controls.withMenu { display: block !important; right: 62%; }
 .player .withMenu span { display: none; }
 .player progress { width: 100%; height: .6rem; }
-.playerMenu { position: absolute; right: 4%; top: 5%; width: 55%; max-height: 90%; overflow-y: auto; padding: 1rem; background: #101927; }
+.playerMenu { position: absolute; right: 6%; top: 6%; width: 55%; max-height: 88%; overflow-y: auto; padding: 1rem; background: #101927; }
 .playerMenu button { display: block; width: 100%; text-align: left; margin: .65rem 0; padding: .4em .8em; }
 .streamInfo, .playerMenu strong { font-size: .9rem; color: #b7c3d5; }
 .nowPlaying { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.skipSegment { position: absolute; top: 6%; right: 4%; background: #23594f; padding: .5rem 1rem; }
+.skipSegment { position: absolute; top: 6%; right: 6%; background: #23594f; padding: .5rem 1rem; }
 
 @media (max-width: 1100px) {
   .card { width: 23%; margin-right: 2%; }
-  .card img { max-height: 26vw; }
+  .libraries .card, .resume .card { width: 47%; }
+  .libraries .card { min-height: 22vw; }
 }
 @media (max-width: 760px) {
   .card { width: 31%; }
-  .card img { max-height: 34vw; }
-  .playerMenu { left: 4%; width: 92%; }
+  .top.home { padding-right: 0; }
+  .home .navigation { position: static; }
+  .home .navbutton { margin: .35rem .35rem 0 0; padding: .35em .5em; }
+  .playerMenu { left: 6%; width: 88%; }
   .player .controls.withMenu { display: none !important; }
 }
 @media (max-width: 500px) {
   .card { width: 47%; margin-right: 3%; }
-  .card img { max-height: 50vw; }
+  .libraries .card, .resume .card { width: 88%; }
+  .libraries .card { min-height: 41vw; }
   .brand { display: block; }
   .title { font-size: 1rem; }
   .code { font-size: 2rem; }
@@ -88,13 +124,13 @@ h2 { margin: 1rem 0 .3rem; font-size: 1.3rem; }
 }
 /* The Panasonic keyboard reduces 1920×1080 to 1920×585 without changing width. */
 @media (max-height: 760px) {
-  body { padding-top: 10px; }
+  .top { min-height: 2.85rem; }
   .content { padding: 8px 0; }
   .settings { padding: 12px; }
   .settings label { margin-bottom: 4px; }
   .settings .field, .settings button { margin-bottom: 10px; }
   .settings input, .settings button { padding: .35em .7em; }
-  .message:empty { min-height: 0; }
+  .loginHint { font-size: .9rem; }
   .playerMenu { padding: 10px; }
 }
 @media (max-height: 640px) {

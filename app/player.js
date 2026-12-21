@@ -2,6 +2,17 @@
   'use strict';
   var ticks = 10000000;
   var id = /^[a-z0-9_-]{1,128}$/i;
+  var profiles = [
+    { width: 3840, height: 2160, level: 51, bitrate: 15000000 },
+    { width: 1920, height: 1080, level: 40, bitrate: 3000000 },
+    { width: 1280, height: 720, level: 31, bitrate: 2000000 }
+  ];
+  function mimeType(profile) {
+    return 'video/mp4; codecs="avc1.42E0' + profile.level.toString(16).toUpperCase() + ', mp4a.40.2"';
+  }
+  function supported(profile) {
+    return root.MediaSource && root.MediaSource.isTypeSupported && root.MediaSource.isTypeSupported(mimeType(profile));
+  }
 
   // Jellyfin v12.4 DynamicHlsPlaylistGenerator only. Never fetch playlist URLs:
   // the server can include credentials, absolute paths or unrelated parameters.
@@ -35,14 +46,20 @@
 
   root.JellyfinPlayer = function (client, item, start, video, status, finish, selection) {
     selection = selection || {};
-    var hd = selection.height === 720;
-    var mime = 'video/mp4; codecs="avc1.' + (hd ? '42E01F' : '42E028') + ', mp4a.40.2"';
+    var auto = selection.height === 'auto' || selection.height === undefined;
+    var available = auto ? profiles.filter(function (p) {
+      return p.height <= (selection.autoMax || 2160) && supported(p);
+    }) : [];
+    var profile = available[0] || profiles[1];
+    if (!auto) profiles.forEach(function (p) { if (p.height === selection.height) profile = p; });
+    var uhd = profile.height === 2160;
+    var mime = mimeType(profile);
     var tracks = { Audio: [], Subtitle: [] };
     var base = '/Videos/' + item.Id + '/';
     var options = {
       deviceId: client.deviceId, segmentContainer: 'mp4', segmentLength: 4,
-      videoCodec: 'h264', profile: 'baseline', level: hd ? '31' : '40', maxVideoBitDepth: 8,
-      maxWidth: hd ? 1280 : 1920, maxHeight: hd ? 720 : 1080, maxFramerate: 30, videoBitRate: hd ? 2000000 : 3000000,
+      videoCodec: 'h264', profile: 'baseline', level: String(profile.level), maxVideoBitDepth: 8,
+      maxWidth: profile.width, maxHeight: profile.height, maxFramerate: 30, videoBitRate: profile.bitrate,
       audioCodec: 'aac', maxAudioChannels: 2, audioBitRate: 128000,
       allowVideoStreamCopy: false, allowAudioStreamCopy: false, enableAutoStreamCopy: false
     };
@@ -87,9 +104,15 @@
       }
       client.request('POST', '/Sessions/Playing' + event, {}, data, function () {});
     }
-    function stop(error, ended) {
+    function stop(error, ended, lowerQuality) {
       if (closed) return;
       closed = true;
+      // Only decoder/buffer failures may step Auto down, never auth, network or parsing errors.
+      var fallback = error && lowerQuality && auto && available[1] ? {
+        height: available[1].height,
+        position: seekTo !== null ? seekTo : target !== null ? target : video.currentTime,
+        paused: started ? video.paused : keepPaused
+      } : null;
       root.clearTimeout(watchdog); root.clearTimeout(hide);
       root.clearTimeout(retryTimer);
       if (pending) pending.abort();
@@ -106,7 +129,8 @@
       video.pause();
       video.removeAttribute('src'); video.load();
       if (url) root.URL.revokeObjectURL(url);
-      finish(error, ended);
+      if (error && uhd) error += ' Bei 4K-Problemen Qualität auf 1080p stellen.';
+      finish(error, ended, fallback);
     }
     function play() {
       function rejected() { if (!closed && video.paused) stop('Wiedergabe vom Gerät abgelehnt.'); }
@@ -153,8 +177,11 @@
         if (media.readyState !== 'open') return;
         if (next === playlist.segments.length) { media.endOfStream(); return; }
         if (initialized && target === null) {
-          if (playlist.segments[next].start / ticks >= time + 20) return;
-          if (ranges.length && ranges.start(0) < time - 30) { buffer.remove(0, time - 15); return; }
+          // Keep fewer high-bitrate 4K fragments in the TV's MSE buffer.
+          if (playlist.segments[next].start / ticks >= time + (uhd ? 8 : 20)) return;
+          if (ranges.length && ranges.start(0) < time - (uhd ? 10 : 30)) {
+            buffer.remove(0, time - (uhd ? 5 : 15)); return;
+          }
           for (var i = 0; i < ranges.length; i++) {
             if (ranges.start(i) <= time && ranges.end(i) >= time + 16) return;
           }
@@ -166,7 +193,7 @@
         request(base + 'hls1/main/' + next + '.mp4', 'arraybuffer', null, function (bytes) {
           if (!bytes || !bytes.byteLength) { stop('Leeres Videosegment.'); return; }
           try { buffer.appendBuffer(bytes); }
-          catch (e) { stop('Videopuffer konnte nicht gefüllt werden.'); }
+          catch (e) { stop('Videopuffer konnte nicht gefüllt werden.', false, true); }
         });
       } catch (e) { stop('Fehler im Videopuffer.'); }
     }
@@ -201,8 +228,8 @@
         media.addEventListener('sourceopen', function () {
           if (closed || buffer) return;
           try { buffer = media.addSourceBuffer(mime); }
-          catch (e) { stop('H.264/AAC-Puffer nicht verfügbar.'); return; }
-          buffer.addEventListener('error', function () { stop('Videosegment nicht lesbar.'); });
+          catch (e) { stop('H.264/AAC-Puffer nicht verfügbar.', false, true); return; }
+          buffer.addEventListener('error', function () { stop('Videosegment nicht lesbar.', false, true); });
           buffer.addEventListener('updateend', updated);
           pump();
         });
@@ -211,7 +238,7 @@
       } catch (e) { stop('MediaSource nicht verfügbar.'); }
     }
     function open() {
-      if (!root.MediaSource || !root.MediaSource.isTypeSupported || !root.MediaSource.isTypeSupported(mime)) {
+      if (!supported(profile)) {
         stop('Gerät meldet keine MSE-Unterstützung für H.264/AAC.'); return;
       }
       if (typeof item.Id !== 'string' || !id.test(item.Id)) { stop('Ungültiger Titel.'); return; }
@@ -263,7 +290,8 @@
         request(base + 'main.m3u8', 'text', null, attach);
       });
     }
-    video.onerror = function () { stop('Videofehler ' + (video.error ? video.error.code : '?') + ' (H.264/AAC).'); };
+    video.onerror = function () { stop('Videofehler ' + (video.error ? video.error.code : '?') + ' (H.264/AAC).', false,
+      video.error && (video.error.code === 3 || video.error.code === 4)); };
     video.onended = function () { stop(null, true); };
     video.onwaiting = waiting;
     video.onplaying = function () {
@@ -318,6 +346,6 @@
       }
       return true;
     }
-    return { open: open, key: key, stop: stop, seek: seek, ready: ready, tracks: tracks };
+    return { open: open, key: key, stop: stop, seek: seek, ready: ready, tracks: tracks, height: profile.height };
   };
 }(window));
