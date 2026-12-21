@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, realpathSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { join } from 'node:path';
+const read = file => readFileSync(file, 'utf8');
+assert.ok(existsSync('devenv.nix'), 'devenv is the build entry point');
+assert.ok(!existsSync('flake.nix'), 'no parallel flake build definition');
+assert.match(read('tv'), /exec devenv shell -- tv "\$@"/);
+assert.doesNotMatch(read('tools/tv.mjs'), /'flake'|path:\./);
+const lock = JSON.parse(read('devenv.lock'));
+const pkgs = lock.nodes[lock.nodes[lock.root].inputs.nixpkgs].locked;
+assert.equal(pkgs.rev, '048a61b1bf7f1d58f3103da0f7f4b2da8e5c261c', 'migration preserves nixpkgs');
+assert.doesNotMatch(read('README.md'), /nix (run|build|develop)|nix flake check/);
+const unchecked = spawnSync(process.execPath, ['tools/tv.mjs', 'check'], {encoding:'utf8', env:{PATH:''}});
+assert.notEqual(unchecked.status, 0, 'raw Node entry cannot claim passing build checks');
+assert.match(unchecked.stderr, /Launcher/);
+const dir = mkdtempSync('/tmp/jffos-build-test-');
+try {
+  const project = join(dir, 'project with spaces'), bin = join(dir, 'bin');
+  mkdirSync(project); mkdirSync(bin);
+  writeFileSync(join(project, 'tv'), read('tv'));
+  writeFileSync(join(bin, 'devenv'), '#!' + process.execPath +
+    '\nconsole.log(JSON.stringify({cwd:process.cwd(),args:process.argv.slice(2)}));\n', {mode:0o700});
+  const result = spawnSync('/bin/sh', [join(project, 'tv'), 'connect', 'synthetic with spaces'],
+    {encoding:'utf8', cwd:'/tmp', env:{PATH:bin+':'+process.env.PATH}});
+  assert.equal(result.status, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {cwd:realpathSync(project),
+    args:['shell','--','tv','connect','synthetic with spaces']});
+} finally { rmSync(dir,{recursive:true,force:true}); }
+console.log('Build migration: pinned inputs, fail-closed entry and argument forwarding passed');

@@ -20,7 +20,7 @@ export function network(target, nc = 'nc') {
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , qemu, kernel, initrd, template, nc, target, ...extra] = process.argv;
   if (extra.length || (!isTV(target) && target !== '--smoke' && target !== '--preview')) {
-    console.error('Usage: nix run .#webide -- <private IPv4 of TV> | --smoke | --preview');
+    console.error('Usage: devenv shell -- webide <private IPv4 of TV> | --smoke | --preview');
     process.exit(2);
   }
   const smoke = target === '--smoke';

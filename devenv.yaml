@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://devenv.sh/devenv.schema.json
+require_version: ">=2.4"
+inputs:
+  nixpkgs:
+    url: github:NixOS/nixpkgs/048a61b1bf7f1d58f3103da0f7f4b2da8e5c261c
+  devenv:
+    url: github:cachix/devenv/v2.4.0
+    inputs:
+      nixpkgs:
+        follows: nixpkgs

@@ -1,0 +1,49 @@
+import { execFileSync } from 'node:child_process';
+
+const repo = 'RobinOnHisOwn/jellyfin-firefoxos';
+
+function github(path) {
+  try {
+    return JSON.parse(execFileSync('gh', ['api', '--hostname', 'github.com', 'repos/' + repo + '/' + path],
+      {encoding:'utf8', timeout:20000, stdio:['ignore','pipe','pipe']}));
+  } catch {
+    throw Error('GitHub-Abfrage fehlgeschlagen. Run-ID, gh-Anmeldung und Leserechte prüfen.');
+  }
+}
+
+export function checkMainPush(env, get = github) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'self-hosted' ||
+      env.GITHUB_REPOSITORY !== repo || env.GITHUB_EVENT_NAME !== 'push' ||
+      env.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/tv.yml@refs/heads/main' ||
+      env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REF_PROTECTED !== 'true' ||
+      env.GITHUB_RUN_ATTEMPT !== '1' || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA)) {
+    throw Error('Nur der erste Lauf eines geschützten main-Pushs darf automatisch installieren.');
+  }
+  const main = get('branches/main');
+  if (main.protected !== true || main.commit?.sha !== env.GITHUB_SHA) {
+    throw Error('Kein aktueller geschützter main-Stand. Rollout gestoppt.');
+  }
+}
+
+// Compare GitHub's raw artifact digest; never extract or execute a downloaded archive.
+export function verifyRun(id, pkg, get = github) {
+  if (!/^[1-9][0-9]{0,15}$/.test(id)) throw Error('Ungültige GitHub-Run-ID.');
+  const path = 'actions/runs/' + id;
+  const run = get(path);
+  if (String(run.id) !== id || run.repository?.full_name !== repo || run.repository.private !== true ||
+      run.head_repository?.full_name !== repo || run.path !== '.github/workflows/tv.yml' ||
+      !['workflow_dispatch','push'].includes(run.event) || run.head_branch !== 'main' ||
+      run.status !== 'completed' || run.conclusion !== 'success' ||
+      !Number.isSafeInteger(run.run_attempt) || run.run_attempt < 1 || !/^[a-f0-9]{40}$/.test(run.head_sha)) {
+    throw Error('Kein erfolgreicher Rollout-Lauf für dieses private Repository.');
+  }
+  if (get('branches/main').commit?.sha !== run.head_sha) throw Error('Der Lauf ist nicht mehr auf dem aktuellen main-Stand.');
+  const name = 'jellyfin-tv-' + pkg.version + '-' + run.run_attempt + '.zip';
+  const {total_count, artifacts} = get(path + '/artifacts?name=' + name);
+  const artifact = artifacts?.[0];
+  if (total_count !== 1 || artifacts?.length !== 1 || artifact?.name !== name || artifact.expired !== false ||
+      artifact.size_in_bytes !== pkg.bytes.length || artifact.digest !== 'sha256:' + pkg.digest) {
+    throw Error('GitHub-Artefakt fehlt, ist abgelaufen oder entspricht nicht exakt dem lokalen ZIP.');
+  }
+  return run.head_sha;
+}

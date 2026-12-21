@@ -65,7 +65,7 @@ try {
     timeout = setTimeout(()=>reject(Error('Decoder check timed out')),20000);
     server = createServer((req,res)=>{
       if (req.url === '/') { res.setHeader('Content-Type','text/html'); res.end(page); }
-      else if (req.url === '/player.js' || req.url === '/controls.js') res.end(readFileSync('result/app'+req.url));
+      else if (req.url === '/player.js' || req.url === '/controls.js') res.end(readFileSync((process.env.JELLYFIN_TEST_APP || 'result/app')+req.url));
       else if (req.url === '/Videos/abc/main.m3u8') res.end(playlist);
       else if (/^\/Videos\/abc\/hls1\/main\/(-1|[0-9]|1[01])\.mp4$/.test(req.url)) res.end(readFileSync(join(dir,req.url.split('/').pop())));
       else if (req.url === '/result' && req.method === 'POST') {

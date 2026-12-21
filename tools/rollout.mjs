@@ -43,7 +43,7 @@ async function inspect(call) {
   return {apps, version:await installed(call, apps), active:await running(call, apps)};
 }
 
-async function update(call, before, pkg, log, pause) {
+async function update(call, before, pkg, log, pause, checkHead = () => {}) {
   const {apps, version} = before;
   async function unchanged() {
     if (await installed(call, apps) !== version) throw Error('Zielversion hat sich geändert.');
@@ -56,6 +56,7 @@ async function update(call, before, pkg, log, pause) {
     throw Error(active ? 'App-Start nicht bestätigt.' : 'Alte App läuft noch.');
   }
 
+  checkHead();
   await unchanged();
   log('Übertrage geprüftes Paket …');
   const upload = actor((await call(apps, 'uploadPackage', {bulk:false})).actor);
@@ -67,6 +68,7 @@ async function update(call, before, pkg, log, pause) {
       if (reply.written !== chunk.length) throw Error('Unvollständige Übertragung.');
     }
     await call(upload, 'done');
+    checkHead();
     await unchanged();
     if (await running(call, apps)) {
       log('Schließe nur Jellyfin TV …');
@@ -100,6 +102,24 @@ async function update(call, before, pkg, log, pause) {
   log('Jellyfin TV ' + pkg.version + ' läuft laut TV. Bild und Bedienung am Gerät prüfen.');
 }
 
+function requireUpgrade(pkg, before) {
+  if (pkg.version.localeCompare(before.version, 'en', {numeric:true}) <= 0) {
+    throw Error('Kein Upgrade: gleiche oder ältere Version.');
+  }
+}
+
+// Only the dedicated LAN runner uses this entry point. The TV still authorizes RDP.
+export async function deployMain(call, pkg, log, pause, checkHead) {
+  const before = await inspect(call);
+  if (before.version === pkg.version) {
+    log('Version ' + pkg.version + ' bereits installiert. Keine Änderungen.');
+    return;
+  }
+  requireUpgrade(pkg, before);
+  log('Automatisches Update ' + before.version + ' → ' + pkg.version);
+  await update(call, before, pkg, log, pause, checkHead);
+}
+
 export async function runSession(call, ask, check, log, pause) {
   log(commands);
   while (true) {
@@ -114,9 +134,7 @@ export async function runSession(call, ask, check, log, pause) {
     log(host + ' · Viera/Gecko 34 · Jellyfin TV ' + before.version + (before.active ? ' läuft' : ' gestoppt'));
     if (!pkg) continue;
     log('Update ' + before.version + ' → ' + pkg.version + ' · App-ID ' + id);
-    if (pkg.version.localeCompare(before.version, 'en', {numeric:true}) <= 0) {
-      throw Error('Kein Upgrade: gleiche oder ältere Version.');
-    }
+    requireUpgrade(pkg, before);
     if (command === 'deploy --dry-run') {
       log('Probelauf abgeschlossen. Keine Änderungen am TV.');
       continue;

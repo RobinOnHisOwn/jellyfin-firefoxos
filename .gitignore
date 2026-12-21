@@ -1,2 +1,8 @@
 /result
 /result-*
+
+# devenv state and local overrides (never include in a source snapshot)
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+.direnv

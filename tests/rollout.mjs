@@ -15,6 +15,9 @@ for (const args of [['deploy'], ['connect'], ['status'], ['connect', '8.8.8.8'],
   assert.match(result.stderr, /Aufruf/);
 }
 assert.match(cli('connect', '192.168.178.63').stderr, /Terminal/);
+assert.match(cli('rollout', '123').stderr, /Terminal/);
+assert.match(cli('rollout', '123', '--yes').stderr, /Aufruf/);
+assert.match(cli('verify', '123').stderr, /Launcher/);
 
 const { validateManifest } = await import('../tools/rollout.mjs');
 const manifest = JSON.parse(readFileSync('app/manifest.webapp'));
@@ -70,7 +73,7 @@ for (const bad of ['0:', '-1:', '10000001:', '1:{', '4:null', 'x'.repeat(12)]) {
 }
 await assert.rejects(channel(10).link.ready,/Zeit/);
 
-const { runSession } = await import('../tools/rollout.mjs');
+const { runSession, deployMain } = await import('../tools/rollout.mjs');
 const appId = '378b2631-dae7-4da9-95a8-1395ba2c4b8e';
 const manifestURL = 'app://' + appId + '/manifest.webapp';
 const pkg = {version:'0.10.0',bytes:Buffer.from(Array.from({length:33001},(_,i)=>i%256))};
@@ -121,8 +124,29 @@ function simulate(options={}) {
       return lines.shift() ?? 'quit';
     },()=>{checks++;return pkg;},line=>logs.push(line),async()=>{});
   }
-  return {run,calls,writes,logs,chunks,checks:()=>checks};
+  const auto = (checkHead = () => {}) => deployMain(call, pkg, line=>logs.push(line), async()=>{}, checkHead);
+  return {run,auto,calls,writes,logs,chunks,checks:()=>checks};
 }
+const automatic = simulate();
+await automatic.auto();
+assert.deepEqual(automatic.writes,['uploadPackage','chunk','chunk','chunk','done','close','install','launch']);
+assert.deepEqual(Buffer.concat(automatic.chunks),pkg.bytes);
+const current = simulate({version:pkg.version});
+await current.auto();
+assert.deepEqual(current.writes,[]);
+for (const options of [{version:'1.0.0'},{device:{useragent:'other'}},{changeAt:2}]) {
+  const tv = simulate(options);
+  await assert.rejects(tv.auto());
+  assert.deepEqual(tv.writes,[]);
+}
+const stale = simulate();
+await assert.rejects(stale.auto(()=>{throw Error('stale main');}),/stale main/);
+assert.deepEqual(stale.writes,[]);
+const superseded = simulate();
+let headChecks = 0;
+await assert.rejects(superseded.auto(()=>{if (++headChecks === 2) throw Error('stale main');}),/stale main/);
+assert.equal(superseded.writes.at(-1),'remove');
+assert.ok(!superseded.writes.includes('close') && !superseded.writes.includes('install'));
 const readOnly=simulate();
 await readOnly.run('status','help','deploy --yes','deploy --dry-run','deploy','nein','quit');
 assert.deepEqual(readOnly.writes,[]);
