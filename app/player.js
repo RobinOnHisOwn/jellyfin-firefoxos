@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   var ticks = 10000000;
+  var bufferLimit = 32 * 1024 * 1024;
   var id = /^[a-z0-9_-]{1,128}$/i;
   var profiles = [
     { width: 3840, height: 2160, level: 51, bitrate: 15000000 },
@@ -73,6 +74,26 @@
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
     var state = '', progressTimer, observed = null, stalled = 0, lastGap = null, gapAttempts = 0;
+    var appended = 0, epochStart = start;
+    function position() { return seekTo !== null ? seekTo : target !== null ? target : video.currentTime; }
+    function detach() {
+      buffer = null; media = null;
+      video.pause();
+      video.removeAttribute('src'); video.load();
+      if (url) { root.URL.revokeObjectURL(url); url = null; }
+    }
+    function rebuild(seconds, paused) {
+      start = target = epochStart = seconds;
+      keepPaused = paused;
+      initialized = busy = false; next = -1;
+      root.clearTimeout(progressTimer); progressTimer = null;
+      observed = lastGap = null; stalled = gapAttempts = 0;
+      var rate = video.playbackRate;
+      video.defaultPlaybackRate = rate;
+      detach();
+      video.playbackRate = rate;
+      waiting(); createMedia();
+    }
     function checkProgress() {
       if (closed) return;
       progressTimer = root.setTimeout(checkProgress, 1000);
@@ -109,7 +130,7 @@
       if (message === 'Wiedergabe') hide = root.setTimeout(function () { status.parentNode.style.display = 'none'; }, 3000);
     }
     function waiting() {
-      if (closed || (started && video.paused && seekTo === null)) return;
+      if (closed || (started && video.paused && seekTo === null && target === null)) return;
       show('Laden …');
       root.clearTimeout(watchdog);
       watchdog = root.setTimeout(function () { stop('Kein Wiedergabefortschritt.'); }, 45000);
@@ -118,7 +139,7 @@
       lastReport = Date.now();
       var data = {
         ItemId: item.Id, MediaSourceId: options.mediaSourceId, PlaySessionId: options.playSessionId,
-        PositionTicks: Math.round(video.currentTime * ticks)
+        PositionTicks: Math.round(position() * ticks)
       };
       if (event === '/Stopped') data.Failed = failed;
       else {
@@ -135,8 +156,8 @@
       // Only decoder/buffer failures may step Auto down, never auth, network or parsing errors.
       var fallback = error && lowerQuality && auto && available[1] ? {
         height: available[1].height,
-        position: seekTo !== null ? seekTo : target !== null ? target : video.currentTime,
-        paused: started ? video.paused : keepPaused
+        position: position(),
+        paused: !started || target !== null || seekTo !== null ? keepPaused : video.paused
       } : null;
       root.clearTimeout(watchdog); root.clearTimeout(hide);
       root.clearTimeout(retryTimer); root.clearTimeout(progressTimer);
@@ -144,21 +165,20 @@
       if (started) {
         report('/Stopped', !!error);
         item.UserData = item.UserData || {};
-        item.UserData.PlaybackPositionTicks = ended ? 0 : Math.round(video.currentTime * ticks);
+        item.UserData.PlaybackPositionTicks = ended ? 0 : Math.round(position() * ticks);
       }
-      if (media) {
+      if (options.playSessionId) {
         client.request('DELETE', '/Videos/ActiveEncodings', {
           deviceId: client.deviceId, playSessionId: options.playSessionId
         }, null, function () {});
       }
-      video.pause();
-      video.removeAttribute('src'); video.load();
-      if (url) root.URL.revokeObjectURL(url);
+      detach();
       if (error && uhd) error += ' Bei 4K-Problemen Qualität auf 1080p stellen.';
       finish(error, ended, fallback);
     }
     function play() {
-      function rejected() { if (!closed && video.paused) stop('Wiedergabe vom Gerät abgelehnt.'); }
+      var current = media;
+      function rejected() { if (!closed && current === media && video.paused) stop('Wiedergabe vom Gerät abgelehnt.'); }
       try {
         var result = video.play();
         if (result && result.catch) result.catch(rejected);
@@ -182,6 +202,9 @@
         if (attempt) show(started ? (video.paused ? 'Pause' : 'Wiedergabe') : 'Laden …');
         accept(data);
       }, false, type);
+      if (pending && type === 'arraybuffer') pending.onprogress = function (event) {
+        if (!closed && event.loaded > bufferLimit) stop('Videosegment überschreitet Pufferlimit.');
+      };
     }
     function jump(seconds) {
       target = Math.max(0, Math.min(playlist.duration - 0.1, seconds));
@@ -204,9 +227,6 @@
         if (initialized && target === null) {
           // Keep fewer high-bitrate 4K fragments in the TV's MSE buffer.
           if (playlist.segments[next].start / ticks >= time + (uhd ? 8 : 20)) return;
-          if (ranges.length && ranges.start(0) < time - (uhd ? 10 : 30)) {
-            buffer.remove(0, time - (uhd ? 5 : 15)); return;
-          }
           for (var i = 0; i < ranges.length; i++) {
             if (ranges.start(i) <= time && ranges.end(i) >= time + 16) return;
           }
@@ -217,7 +237,16 @@
         busy = true;
         request(base + 'hls1/main/' + next + '.mp4', 'arraybuffer', null, function (bytes) {
           if (!bytes || !bytes.byteLength) { stop('Leeres Videosegment.'); return; }
-          try { buffer.appendBuffer(bytes); }
+          if (bytes.byteLength > bufferLimit) { stop('Videosegment überschreitet Pufferlimit.'); return; }
+          if (appended + bytes.byteLength > bufferLimit) {
+            var time = video.currentTime;
+            if (target !== null || !isFinite(time) || Math.abs(time - epochStart) < 1) {
+              stop('Pufferlimit ohne Wiedergabefortschritt erreicht.'); return;
+            }
+            // Partial remove() discards unplayed data on the Panasonic; retire the whole source instead.
+            rebuild(time, video.paused); return;
+          }
+          try { buffer.appendBuffer(bytes); appended += bytes.byteLength; }
           catch (e) { stop('Videopuffer konnte nicht gefüllt werden.', false, true); }
         });
       } catch (e) { stop('Fehler im Videopuffer.'); }
@@ -249,14 +278,21 @@
     function attach(body) {
       playlist = parsePlaylist(body);
       if (!playlist) { stop('Keine unterstützte fMP4-Playlist.'); return; }
+      createMedia();
+    }
+    function createMedia() {
       try {
-        media = new root.MediaSource();
+        var current = media = new root.MediaSource();
+        appended = 0;
         media.addEventListener('sourceopen', function () {
-          if (closed || buffer) return;
-          try { buffer = media.addSourceBuffer(mime); }
+          if (closed || current !== media || buffer) return;
+          var currentBuffer;
+          try { currentBuffer = buffer = media.addSourceBuffer(mime); }
           catch (e) { stop('H.264/AAC-Puffer nicht verfügbar.', false, true); return; }
-          buffer.addEventListener('error', function () { stop('Videosegment nicht lesbar.', false, true); });
-          buffer.addEventListener('updateend', updated);
+          buffer.addEventListener('error', function () {
+            if (currentBuffer === buffer) stop('Videosegment nicht lesbar.', false, true);
+          });
+          buffer.addEventListener('updateend', function () { if (currentBuffer === buffer) updated(); });
           pump();
         });
         url = root.URL.createObjectURL(media);
@@ -318,21 +354,21 @@
     }
     video.onerror = function () { stop('Videofehler ' + (video.error ? video.error.code : '?') + ' (H.264/AAC).', false,
       video.error && (video.error.code === 3 || video.error.code === 4)); };
-    video.onended = function () { stop(null, true); };
+    video.onended = function () { if (ready()) stop(null, true); };
     video.onwaiting = waiting;
     video.onplaying = function () {
-      if (closed) return;
+      if (!ready()) return;
       root.clearTimeout(watchdog);
       show('Wiedergabe');
       report(started ? '/Progress' : ''); started = true;
     };
     video.onpause = function () {
-      if (closed || video.ended) return;
+      if (!ready() || video.ended) return;
       root.clearTimeout(watchdog); show('Pause');
       if (started) report('/Progress');
     };
     video.ontimeupdate = function () {
-      if (closed || !started) return;
+      if (!ready() || !started) return;
       timeLabel();
       if (Date.now() - lastReport >= 10000) report('/Progress');
       pump();
