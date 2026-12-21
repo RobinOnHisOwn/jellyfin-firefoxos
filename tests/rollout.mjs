@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { runInNewContext } from 'node:vm';
 import { PassThrough } from 'node:stream';
 
 function cli(...args) {
@@ -8,6 +9,7 @@ function cli(...args) {
 }
 
 assert.match(cli('--help').stdout, /deploy --dry-run/);
+assert.match(cli('--help').stdout, /debug stream/);
 for (const args of [['deploy'], ['connect'], ['status'], ['connect', '8.8.8.8'],
   ['connect', '192.168.178.63', '--yes'], ['check', '--force'], ['preview', '1.2.3.4']]) {
   const result = cli(...args);
@@ -93,6 +95,21 @@ function simulate(options={}) {
       assert.equal(actor,'device');
       return {value:{geckoversion:'34.0',useragent:'FreeBSD Viera',...options.device}};
     }
+    if (type === 'getAppActor') {
+      assert.equal(actor,'apps');
+      assert.deepEqual(args,{manifestURL});
+      return {actor:{url:'about:blank', consoleActor:'appConsole'}};
+    }
+    if (type === 'evaluateJS') {
+      assert.equal(actor,'appConsole');
+      return options.reply ?? {result:runInNewContext(args.text, {
+        location:{href:options.url ?? 'app://' + appId + '/client.html'},
+        document:{querySelector(selector) {
+          assert.equal(selector,'video');
+          return options.videos.shift();
+        }}
+      })};
+    }
     if (['chunk','done','remove'].includes(type)) assert.equal(actor,'upload');
     else assert.equal(actor,'apps');
     if (['getApp','close','launch'].includes(type)) assert.deepEqual(args,{manifestURL});
@@ -119,13 +136,53 @@ function simulate(options={}) {
     }
   }
   async function run(...lines) {
+    let enter;
     await runSession(call, async prompt=>{
       logs.push(prompt);
+      if (prompt === '' && options.videos) return new Promise(resolve=>{enter=resolve;});
       return lines.shift() ?? 'quit';
-    },()=>{checks++;return pkg;},line=>logs.push(line),async()=>{});
+    },()=>{checks++;return pkg;},line=>logs.push(line),async ms=>{
+      if (enter) {
+        assert.equal(ms,1000);
+        if (!options.videos.length) enter('');
+        await new Promise(resolve=>setImmediate(resolve));
+      }
+    });
   }
   const auto = (checkHead = () => {}) => deployMain(call, pkg, line=>logs.push(line), async()=>{}, checkHead);
   return {run,auto,calls,writes,logs,chunks,checks:()=>checks};
+}
+const video = {
+  currentTime:12.5, videoWidth:1920, videoHeight:1080, readyState:3, networkState:2,
+  mozDecodedFrames:311, getVideoPlaybackQuality:()=>({droppedVideoFrames:2}),
+  src:'https://synthetic-sensitive', buffered:{length:2,start:i=>[10,30][i],end:i=>[15,50][i]}
+};
+const debug = simulate({videos:[null,video,{...video,currentTime:20,paused:true,error:{code:3},
+  mozDecodedFrames:undefined,getVideoPlaybackQuality:undefined}]});
+await debug.run('debug stream','status','quit');
+assert.deepEqual(debug.writes,['getAppActor','evaluateJS','evaluateJS','evaluateJS']);
+assert.equal(debug.checks(),0);
+assert.equal(debug.calls.at(-1),'listRunningApps');
+const output = debug.logs.join('\n');
+assert.match(output,/Kein Video/);
+assert.match(output,/12\.5 s.*Puffer 2\.5 s.*1920×1080.*ready=3.*network=2/);
+assert.match(output,/Pause.*20\.0 s.*Puffer 0\.0 s.*Fehler=3/);
+assert.match(output,/\d\d:\d\d:\d\dZ .*Bereich 10\.0–15\.0.*decoded=311 dropped=2/);
+assert.match(output,/Bereich 30\.0–50\.0.*decoded=- dropped=-/);
+assert.doesNotMatch(output,/sensitive/);
+const quitDebug = simulate({reply:{result:'idle'}});
+await quitDebug.run('debug stream','quit','deploy');
+assert.equal(quitDebug.checks(),0);
+assert.deepEqual(quitDebug.writes,['getAppActor','evaluateJS']);
+const idle = simulate({running:false});
+await idle.run('debug stream','quit');
+assert.deepEqual(idle.writes,[]);
+for (const options of [{url:'about:blank'}, {reply:{result:'synthetic-sensitive'}},
+  {reply:{result:'[0,0,0,0,0,0,0,0,0,0,0,0,"synthetic-sensitive"]'}},
+  {reply:{exception:{},exceptionMessage:'synthetic-sensitive'}}]) {
+  const tv = simulate(options);
+  await assert.rejects(tv.run('debug stream'),/Diagnose/);
+  assert.doesNotMatch(tv.logs.join(' '),/sensitive/);
 }
 const automatic = simulate();
 await automatic.auto();
@@ -180,4 +237,4 @@ for (const options of [{short:true},{changeAt:3},{stuck:true},{fail:'install'},{
   if (options.short || options.changeAt) assert.ok(!tv.writes.includes('close'));
   if (!options.noLaunch) assert.ok(!tv.writes.includes('launch'));
 }
-console.log('Rollout CLI: transport, target, dry run, upload, update and failure checks passed');
+console.log('Rollout CLI: transport, target, debug stream, dry run, upload, update and failure checks passed');

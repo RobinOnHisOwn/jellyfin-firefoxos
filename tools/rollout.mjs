@@ -11,7 +11,7 @@ export function validateManifest(manifest) {
   return manifest.version;
 }
 
-export const commands = 'status  |  deploy --dry-run  |  deploy  |  help  |  quit';
+export const commands = 'status  |  debug stream  |  deploy --dry-run  |  deploy  |  help  |  quit';
 
 function actor(name) {
   if (typeof name !== 'string' || !name || name === 'root') throw Error('TV-Dienst fehlt.');
@@ -41,6 +41,62 @@ async function inspect(call) {
     throw Error('Kein bekanntes Viera-Gerät mit Gecko 34.');
   }
   return {apps, version:await installed(call, apps), active:await running(call, apps)};
+}
+
+// Fixed ES5 probe: never read URLs from the video, page text or credentials.
+const streamProbe = `(function () {
+  if (location.href !== 'app://${id}/client.html') return false;
+  var v = document.querySelector('video');
+  if (!v) return 'idle';
+  var t = v.currentTime, ranges = v.buffered, start = -1, end = -1;
+  for (var i = 0; i < ranges.length; i++) {
+    if (ranges.end(i) > t) {
+      start = ranges.start(i);
+      end = ranges.end(i);
+      break;
+    }
+  }
+  var decoded = -1, dropped = -1;
+  try {
+    if (typeof v.mozDecodedFrames === 'number') decoded = v.mozDecodedFrames;
+    if (v.getVideoPlaybackQuality) {
+      var quality = v.getVideoPlaybackQuality();
+      if (typeof quality.droppedVideoFrames === 'number') dropped = quality.droppedVideoFrames;
+    }
+  } catch (e) { /* Optional counters vary by firmware. */ }
+  return JSON.stringify([t, start, end, v.videoWidth, v.videoHeight, v.readyState, v.networkState,
+    v.error ? v.error.code : 0, v.paused ? 1 : 0, v.seeking ? 1 : 0, v.ended ? 1 : 0,
+    decoded, dropped]);
+})()`;
+
+function streamStatus({result, exception}) {
+  const invalid = Error('Stream-Diagnose nicht verfügbar.');
+  if (exception || typeof result !== 'string' || result.length > 512) throw invalid;
+  if (result === 'idle') return 'Kein Video – warte auf Wiedergabe …';
+  let fields;
+  try { fields = JSON.parse(result); } catch { throw invalid; }
+  if (!Array.isArray(fields) || fields.length !== 13 || !fields.every(Number.isFinite)) throw invalid;
+  const [time,start,end,width,height,ready,network,error,paused,seeking,ended,decoded,dropped] = fields;
+  const state = ended ? 'Ende' : seeking ? 'Sprung' : paused ? 'Pause' : ready < 3 ? 'Laden' : 'Wiedergabe';
+  const ahead = start <= time && time < end ? end - time : 0;
+  const range = start < 0 ? '-' : start.toFixed(1) + '–' + end.toFixed(1);
+  return `${state} · ${time.toFixed(1)} s · Puffer ${ahead.toFixed(1)} s · Bereich ${range} · ${width}×${height}` +
+    ` · ready=${ready} network=${network} Fehler=${error} · decoded=${decoded < 0 ? '-' : decoded} dropped=${dropped < 0 ? '-' : dropped}`;
+}
+
+async function debugStream(call, apps, ask, log, pause) {
+  const target = await call(apps, 'getAppActor', {manifestURL});
+  const consoleActor = actor(target.actor?.consoleActor);
+  log('Stream-Diagnose · Enter zum Beenden');
+  let input, failure;
+  ask('').then(line => { input = line; }, error => { failure = error; });
+  do {
+    const reply = await call(consoleActor, 'evaluateJS', {text:streamProbe});
+    log(new Date().toISOString().slice(11,19) + 'Z ' + streamStatus(reply));
+    if (input === undefined && !failure) await pause(1000);
+  } while (input === undefined && !failure);
+  if (failure) throw failure;
+  return input.trim();
 }
 
 async function update(call, before, pkg, log, pause, checkHead = () => {}) {
@@ -125,13 +181,16 @@ export async function runSession(call, ask, check, log, pause) {
   while (true) {
     const command = (await ask('tv> ')).trim();
     if (command === 'quit') return;
-    if (!['status','deploy --dry-run','deploy'].includes(command)) {
+    if (!['status','debug stream','deploy --dry-run','deploy'].includes(command)) {
       log(commands);
       continue;
     }
-    const pkg = command === 'status' ? null : check();
+    const pkg = command.startsWith('deploy') ? check() : null;
     const before = await inspect(call);
     log(host + ' · Viera/Gecko 34 · Jellyfin TV ' + before.version + (before.active ? ' läuft' : ' gestoppt'));
+    if (command === 'debug stream' && before.active) {
+      if (await debugStream(call, before.apps, ask, log, pause) === 'quit') return;
+    }
     if (!pkg) continue;
     log('Update ' + before.version + ' → ' + pkg.version + ' · App-ID ' + id);
     requireUpgrade(pkg, before);

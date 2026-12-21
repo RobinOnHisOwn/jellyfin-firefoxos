@@ -93,6 +93,22 @@ Es gibt keinen automatischen Reconnect, Installations-Retry oder Rollback. Nach 
 
 Paket und erfolgreiche Nix-Checks sind beim CLI-Start an denselben unveränderlichen Quellstand gebunden; spätere Änderungen erfordern einen neuen Aufruf. Der Debugger ist unverschlüsselt, seine Identitätsprüfung kein kryptografischer Gerätenachweis.
 
+## Wiedergabe live diagnostizieren
+
+Bei laufender Jellyfin-App im vertrauten LAN mit `./tv connect 192.168.178.63` verbinden und die eigene Anfrage am TV bestätigen. Am `tv>`-Prompt **`debug stream`** eingeben. Die App bleibt geöffnet; ein Update ist nicht nötig. Während der Verbindung keine Zugangsdaten eingeben.
+
+Die CLI wartet auf ein Video und liest etwa einmal pro Sekunde dessen Zustand aus. Beispiel:
+
+```text
+09:52:03Z Wiedergabe · 12.5 s · Puffer 2.5 s · Bereich 10.0–15.0 · 1920×1080 · ready=3 network=2 Fehler=0 · decoded=311 dropped=2
+```
+
+Die Uhrzeit ist UTC. Der Puffer zählt nur die direkt abspielbaren Sekunden ab der aktuellen Position. „Bereich“ zeigt das aktuelle oder nächste gepufferte Intervall. Bei einem Hänger Position und Bildzähler vergleichen: `decoded` zählt dekodierte, `dropped` verworfene Bilder (`-` = nicht verfügbar).
+
+`ready` und `network` sind die Zustände des HTML-Videoelements, keine Jellyfin-HTTP-Statuscodes. `Fehler=0` bedeutet, dass das Element aktuell keinen Medienfehler meldet. Kurze Ereignisse zwischen zwei Abfragen können fehlen. Die CLI gibt weder Stream-URLs noch Konsoleninhalte aus.
+
+**Enter** beendet die Diagnose, **`quit`** trennt die Sitzung. Danach Devtools am TV wieder abschalten.
+
 ## Am Fernseher
 
 - HTTPS-Jellyfin-Adresse eingeben, mit Passwort oder Quick Connect anmelden. Ein eigenes TV-Konto ohne Administratorrechte verwenden.
