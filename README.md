@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand:** **0.6.1 läuft auf dem TV**, hängt aber reproduzierbar bei 20,2 s. Ein begrenzter RAM-Test ohne Teilbereinigung des Videopuffers lief über diese Stelle hinaus. **0.6.2** ersetzt lokal die Teilbereinigung durch einen bytebegrenzten MediaSource-Neuaufbau mit erhaltener Position/Pause und derselben Jellyfin-Sitzung; noch nicht am TV abgenommen. Dabei kann ein kurzer Ladeübergang entstehen. 4K-Decoder und Panelauflösung bleiben unbestätigt. [Diagnose und Testgrenzen](docs/journal/2026-12-21-stall-inside-buffer.md).
+**Stand:** **0.6.2 läuft auf dem TV**. Der alte 20,2-s-Hänger wird passiert; beim ersten MediaSource-Neuaufbau nach etwa 64,5 s scheitert jedoch das Setzen der Position vor verfügbaren Metadaten. **0.6.3** wartet lokal auf Metadaten und den ersten Medienabschnitt, bevor die Position wiederhergestellt wird; erneute TV-Abnahme offen. Das 32-MiB-Datenbudget und mögliche Ladeübergänge bleiben bestehen. 4K-Decoder und Panelauflösung bleiben unbestätigt. [Diagnose und Testgrenzen](docs/journal/2026-12-21-stall-inside-buffer.md).
 
 ## Schnellstart ohne Fernseher
 

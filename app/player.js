@@ -74,7 +74,7 @@
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
     var state = '', progressTimer, observed = null, stalled = 0, lastGap = null, gapAttempts = 0;
-    var appended = 0, epochStart = start;
+    var appended = 0, epochStart = start, pendingStart = false;
     function position() { return seekTo !== null ? seekTo : target !== null ? target : video.currentTime; }
     function detach() {
       buffer = null; media = null;
@@ -85,7 +85,7 @@
     function rebuild(seconds, paused) {
       start = target = epochStart = seconds;
       keepPaused = paused;
-      initialized = busy = false; next = -1;
+      initialized = busy = pendingStart = false; next = -1;
       root.clearTimeout(progressTimer); progressTimer = null;
       observed = lastGap = null; stalled = gapAttempts = 0;
       var rate = video.playbackRate;
@@ -212,7 +212,7 @@
       while (next + 1 < playlist.segments.length && playlist.segments[next + 1].start <= target * ticks) next++;
     }
     function pump() {
-      if (closed || busy || !buffer || buffer.updating || media.readyState === 'closed') return;
+      if (closed || busy || pendingStart || !buffer || buffer.updating || media.readyState === 'closed') return;
       var ranges = video.buffered, time = video.currentTime;
       try {
         // remove() reopens an ended MediaSource. Wait for updateend before appending.
@@ -263,18 +263,27 @@
         } else {
           next++;
           if (target !== null) {
-            // AAC priming can place the first sample just past the segment boundary.
-            var rangeStart = video.buffered.length ? video.buffered.start(0) : 0;
-            video.currentTime = Math.max(target, rangeStart);
-            target = null;
-            if (!progressTimer) progressTimer = root.setTimeout(checkProgress, 1000);
-            if (!keepPaused) play();
-            else { root.clearTimeout(watchdog); show('Pause'); }
+            pendingStart = true;
+            startBuffered(); return;
           }
         }
         pump();
       } catch (e) { stop('Videoposition nicht verfügbar.'); }
     }
+    function startBuffered() {
+      // Gecko 34 rejects currentTime before metadata, even after SourceBuffer.updateend.
+      if (closed || !pendingStart || video.readyState === 0) return;
+      try {
+        var rangeStart = video.buffered.length ? video.buffered.start(0) : 0;
+        video.currentTime = Math.max(target, rangeStart);
+        target = null; pendingStart = false;
+        if (!progressTimer) progressTimer = root.setTimeout(checkProgress, 1000);
+        if (!keepPaused) play();
+        else { root.clearTimeout(watchdog); show('Pause'); }
+        pump();
+      } catch (e) { stop('Videoposition nicht verfügbar.'); }
+    }
+    video.onloadedmetadata = startBuffered;
     function attach(body) {
       playlist = parsePlaylist(body);
       if (!playlist) { stop('Keine unterstützte fMP4-Playlist.'); return; }

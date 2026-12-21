@@ -6,12 +6,12 @@ const source=readFileSync(app?app+'/player.js':new URL('../app/player.js',import
 const MiB=1024*1024,limit=32*MiB;
 function fixture({height=2160,size=4*MiB,paused=false}={}){
   const requests=[],finished=[],medias=[],revoked=[],active=new Set(),timers=new Map(),rejects=[];
-  let ranges=[],timer=0;
-  const video={currentTime:0,paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted:true,
+  let ranges=[],timer=0,time=0,autoMetadata=true;
+  const video={readyState:1,get currentTime(){return time;},set currentTime(value){if(this.readyState===0)throw Object.assign(new Error('metadata unavailable'),{name:'InvalidStateError'});time=value;},paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted:true,
     get buffered(){return {length:ranges.length,start:i=>ranges[i][0],end:i=>ranges[i][1]};},
     play(){this.paused=false;this.onplaying();return {catch(fn){rejects.push(fn);}};},
     pause(){this.paused=true;this.onpause?.();},removeAttribute(){delete this.src;},
-    load(){this.currentTime=0;ranges=[];this.playbackRate=this.defaultPlaybackRate;this.ontimeupdate?.();}
+    load(){time=0;this.readyState=0;ranges=[];this.playbackRate=this.defaultPlaybackRate;this.ontimeupdate?.();}
   };
   const root={setTimeout(fn,ms){timers.set(++timer,{fn,ms});return timer;},clearTimeout(i){timers.delete(i);},
     URL:{createObjectURL(){const url='blob:'+medias.length;active.add(url);assert.equal(active.size,1,'release old URL before attaching a new source');return url;},revokeObjectURL(url){active.delete(url);revoked.push(url);}},
@@ -38,14 +38,16 @@ function fixture({height=2160,size=4*MiB,paused=false}={}){
   requests.at(-1).done=true;requests.at(-1).cb(null,['#EXTM3U','#EXT-X-MAP:URI="hls1/main/-1.mp4"',...Array.from({length:300},(_,i)=>`#EXTINF:4,\nhls1/main/${i}.mp4`),'#EXT-X-ENDLIST'].join('\n'));
   function pending(){return requests.find(r=>r.method==='GET'&&!r.done&&!r.aborted);}
   function respond(bytes){const r=pending();assert.ok(r,'pending media request');r.done=true;const part=Number(/(-?\d+)\.mp4$/.exec(r.path)[1]);const data=new ArrayBuffer(bytes??(part<0?1024:size));data.segment=part;r.cb(null,data);}
+  function metadata(){video.readyState=1;video.onloadedmetadata?.();}
   function settle(){for(let i=0;i<100;i++){
     const media=medias.at(-1);if(finished.length)return;
     if(media.readyState==='closed'){media.readyState='open';media.sourceopen();continue;}
+    if(autoMetadata&&video.readyState===0){metadata();continue;}
     if(media.buffer?.updating){media.buffer.updating=false;media.buffer.updateend();continue;}
     if(pending()){respond();continue;}return;
   }throw Error('pump did not settle');}
   function advance(time){video.currentTime=time;video.ontimeupdate();settle();}
-  return {root,video,player,requests,finished,medias,revoked,active,timers,rejects,pending,respond,settle,advance};
+  return {root,video,player,requests,finished,medias,revoked,active,timers,rejects,pending,respond,settle,advance,metadata,delayMetadata(){autoMetadata=false;}};
 }
 const failures=[];
 function test(name,run){try{run();console.log('PASS '+name);}catch(e){failures.push(e);console.error('FAIL '+name+': '+e.message);}}
@@ -119,6 +121,36 @@ for(const paused of [false,true])test(`unopened reset source has a watchdog with
 });
 test('no-progress budget exhaustion fails once rather than looping sources',()=>{
   const f=fixture({size:17*MiB});f.settle();assert.match(f.finished[0]?.[0]||'',/Pufferlimit/);assert.equal(f.medias.length,1);
+});
+function waitForResetMetadata(f){
+  f.settle();f.delayMetadata();let saved;
+  for(let t=4;t<100&&f.medias.length===1;t+=4){saved=t+0.2;f.advance(saved);}
+  assert.equal(f.medias.length,2);return saved;
+}
+for(const paused of [false,true])test(`late metadata after cached-fragment updateend preserves pause=${paused}`,()=>{
+  const f=fixture();f.settle();if(paused)f.video.pause();const saved=waitForResetMetadata(f);
+  assert.equal(f.finished.length,0,'do not set currentTime while HAVE_NOTHING');assert.equal(f.video.readyState,0);assert.equal(f.player.ready(),false);
+  assert.equal(f.pending(),undefined,'wait rather than appending the entire remaining movie');
+  f.metadata();f.settle();assert.equal(f.player.ready(),true);assert.equal(f.video.currentTime,saved);assert.equal(f.video.paused,paused);
+  f.video.currentTime=saved+1;f.metadata();assert.equal(f.video.currentTime,saved+1,'duplicate metadata event must not seek again');f.player.stop();
+});
+test('stop while metadata is pending preserves position and ignores later metadata',()=>{
+  const f=fixture();const saved=waitForResetMetadata(f);assert.equal(f.finished.length,0);
+  f.player.stop();f.metadata();const stopped=f.requests.filter(r=>r.path==='/Sessions/Playing/Stopped');
+  assert.equal(stopped.length,1);assert.equal(stopped[0].body.PositionTicks,Math.round(saved*10000000));assert.equal(f.finished.length,1);assert.equal(f.active.size,0);assert.equal(f.timers.size,0);
+});
+test('missing metadata is still covered by the attachment watchdog',()=>{
+  const f=fixture();waitForResetMetadata(f);assert.equal(f.finished.length,0);
+  const timer=[...f.timers.values()].find(t=>t.ms===45000);assert.ok(timer);timer.fn();assert.match(f.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/);assert.equal(f.timers.size,0);
+});
+test('initial playback also waits for late metadata',()=>{
+  const f=fixture();f.video.readyState=0;f.delayMetadata();f.settle();
+  assert.equal(f.finished.length,0);assert.equal(f.player.ready(),false);assert.equal(f.pending(),undefined);
+  f.metadata();f.settle();assert.equal(f.player.ready(),true);assert.equal(f.video.paused,false);f.player.stop();
+});
+test('metadata before first media updateend does not start playback early',()=>{
+  const f=fixture();const media=f.medias[0];media.readyState='open';media.sourceopen();f.respond(1024);media.buffer.updating=false;media.buffer.updateend();
+  f.metadata();assert.equal(f.player.ready(),false);assert.equal(f.video.paused,true);f.respond();media.buffer.updating=false;media.buffer.updateend();assert.equal(f.player.ready(),true);f.player.stop();
 });
 if(failures.length)throw new AggregateError(failures,'MSE buffer regressions failed');
 console.log('Bounded MSE lifetime, Panasonic cleanup, stale events and reset-state regressions passed');

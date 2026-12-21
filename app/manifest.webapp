@@ -1,7 +1,7 @@
 {
   "name": "Jellyfin für Panasonic TV",
   "description": "Jellyfin-Client mit Anmeldung, Bibliotheken und experimenteller Videowiedergabe",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "type": "web",
   "default_locale": "de",
   "launch_path": "/client.html",
