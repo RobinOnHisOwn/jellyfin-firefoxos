@@ -23,15 +23,16 @@ assert.equal(verifyRun('123',pkg,fixture({event:'push'})),sha);
 const env = {
   GITHUB_ACTIONS:'true', GITHUB_EVENT_NAME:'push', GITHUB_REPOSITORY:repo,
   GITHUB_WORKFLOW_REF:repo+'/.github/workflows/tv.yml@refs/heads/main',
-  GITHUB_REF:'refs/heads/main', GITHUB_REF_PROTECTED:'true', GITHUB_RUN_ATTEMPT:'1',
-  GITHUB_SHA:sha, RUNNER_ENVIRONMENT:'self-hosted'
+  GITHUB_REF:'refs/heads/main', GITHUB_RUN_ATTEMPT:'1',
+  GITHUB_SHA:sha, RUNNER_ENVIRONMENT:'self-hosted', RUNNER_NAME:'github-runner'
 };
-const main = {protected:true,commit:{sha}};
-checkMainPush(env,()=>main);
+const main = {protected:false,commit:{sha}};
+checkMainPush({...env,GITHUB_REF_PROTECTED:'false'},()=>main);
+checkMainPush(env,()=>({...main,protected:true}));
 for (const key of Object.keys(env)) {
   assert.throws(()=>checkMainPush({...env,[key]:'wrong'},()=>main), /main/);
 }
-for (const branch of [{protected:false,commit:{sha}}, {protected:true,commit:{sha:'c'.repeat(40)}}]) {
+for (const branch of [{}, {protected:true,commit:{sha:'c'.repeat(40)}}]) {
   assert.throws(()=>checkMainPush(env,()=>branch), /main/);
 }
 for (const id of ['','0','-1','1/../../branches/main','123?x','123\n']) {

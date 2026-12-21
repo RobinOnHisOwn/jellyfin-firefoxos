@@ -108,7 +108,7 @@ function requireUpgrade(pkg, before) {
   }
 }
 
-// Only the dedicated LAN runner uses this entry point. The TV still authorizes RDP.
+// Only the main push job uses this entry point. The TV still authorizes RDP.
 export async function deployMain(call, pkg, log, pause, checkHead) {
   const before = await inspect(call);
   if (before.version === pkg.version) {

@@ -1,10 +1,22 @@
 # Automatic main rollout — 2026-12-21
 
+## Correction after PR #1: use the existing organization runner
+
+This section supersedes the initial activation requirements below. [PR #1](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/pull/1) merged as a872655. [Main run 50756991328](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/actions/runs/50756991328) passed check and skipped deploy before scheduling. Main was unprotected, no repository variable supplied the group, and a second attempt was also ineligible. A skipped job is not evidence that the runner was unavailable.
+
+Verified on 2026-12-21 via read-only organization runner access: Default admits all repositories, including public ones, with no workflow restriction. github-runner was online (self-hosted, Linux, X64). The empty repository runner list does not include that organization runner. On compute, the service has Nix and jq, not node, gh or unzip. A route exists; no TCP probe or device access was performed.
+
+The fix uses those labels and checks RUNNER_NAME before checkout and in checkMainPush. Neither the workflow nor the main-head API check requires branch protection. The exact private repo, first main push attempt, current SHA, artifact and device checks remain. Anyone able to change main can run code on the shared host; runner name is not an authorization boundary. No access policy changed.
+
+The new unprotected-main regression failed against the old guard. The workflow bootstrap ran over SSH on compute with the service PATH and simulated Actions variables: Node 24.22.3, gh 2.108.0, unzip 6.00 and passing GitHub and rollout simulations. This was not a runner job. A fresh main push after integration is required to verify scheduling, artifact handoff and TV authorization.
+
+## Original implementation
+
 ## Intent and activation boundary
 
 Owner explicitly requested automatic rollout on main after the initial interactive Actions handoff. This supersedes its no-push-installation design, not firmware authorization, fixed-device scope, update-only policy, no reconnect/retry/rollback or the ban on agent publication to main. No actual installation, settings mutation, push or dispatch was performed.
 
-Live read-only preflight still finds private RobinOnHisOwn/jellyfin-firefoxos, unprotected main at 5c38a02, zero repository runners and no repository variables/environments. Organization runner API returns 403. No LAN host, safe runner-group restriction or usable runner is verified. Therefore deployment remains disabled pending the [documented setup](../../README.md#einmalige-einrichtung); merely merging these files is not activation.
+Live read-only preflight still finds private RobinOnHisOwn/jellyfin-firefoxos, unprotected main at 5c38a02, zero repository runners and no repository variables/environments. Organization runner API returns 403. No LAN host, safe runner-group restriction or usable runner is verified. Therefore deployment remains disabled pending the original setup; merely merging these files is not activation.
 
 ## Implementation and review
 
