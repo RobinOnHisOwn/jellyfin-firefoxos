@@ -13,7 +13,12 @@ const help = `Jellyfin TV – Aufruf im Projekt:
   ./tv rollout RUN_ID    Erst vergleichen, dann interaktive TV-Sitzung öffnen
   ./tv preview           Offline-Vorschau ohne TV
   ./tv smoke             Isolierter Firefox-45-Test
-  ./tv connect ${host}   Eine interaktive TV-Sitzung (nur im vertrauten LAN)
+  ./tv connect           Eine Verbindung für mehrere Befehle (für KI bevorzugt)
+  ./tv debug stream      Live-Diagnose bis Enter, dann trennen
+  ./tv deploy --dry-run  Update nur prüfen, dann trennen
+  ./tv deploy            Update mit Bestätigung, dann trennen
+
+Ziel: ${host} (nur im vertrauten LAN). Offene Sitzung weiterverwenden.
 
 In der Sitzung: ${commands}
 Nur deploy mit Bestätigung aktualisiert die installierte App. Keine Neuinstallation.`;
@@ -31,7 +36,7 @@ function checkedPackage() {
   return {version, bytes, digest};
 }
 
-async function session(check) {
+async function session(check, once) {
   console.log('Bitte nur die eigene Debugger-Anfrage am TV bestätigen (30 Sekunden).');
   const nc = spawn(process.env.TV_NC, [host, '52222'], {stdio:['pipe','pipe','inherit']});
   const link = transport(nc.stdout, nc.stdin);
@@ -45,7 +50,7 @@ async function session(check) {
       try { return await rl.question(prompt, {signal:link.signal}); }
       catch (error) { throw link.signal.reason ?? error; }
     };
-    await runSession(link.call, ask, check, console.log, pause);
+    await runSession(link.call, ask, check, console.log, pause, once);
   } finally {
     rl.close();
     link.close();
@@ -57,13 +62,16 @@ async function main(args) {
   const [action, address] = args;
   if (!args.length || (args.length === 1 && ['--help','help','-h'].includes(action))) return console.log(help);
   if (args.length === 1 && action === 'check') return checkedPackage();
-  if (args.length !== 2 || !(['verify','rollout'].includes(action) || (action === 'connect' && address === host))) {
-    throw Error(help);
-  }
+  const connect = action === 'connect' && (args.length === 1 || (args.length === 2 && address === host));
+  const direct = (action === 'deploy' && args.length === 1) ||
+    (args.length === 2 && ((action === 'debug' && address === 'stream') ||
+      (action === 'deploy' && address === '--dry-run')));
+  const github = args.length === 2 && ['verify','rollout'].includes(action);
+  if (!connect && !direct && !github) throw Error(help);
   if (action !== 'verify' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
     throw Error('Interaktives Terminal erforderlich.');
   }
-  if (action === 'connect') return session(checkedPackage);
+  if (connect || direct) return session(checkedPackage, direct ? args.join(' ') : undefined);
   const pkg = checkedPackage();
   const sha = verifyRun(address, pkg);
   console.log('GitHub-Lauf ' + address + ' · main ' + sha + ' · ZIP stimmt überein.');

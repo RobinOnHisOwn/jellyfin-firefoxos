@@ -73,6 +73,13 @@ Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passend
 
 `./tv verify RUN_ID` vergleicht den erfolgreichen Push- oder manuellen Lauf mit dem lokalen ZIP **ohne TV-Verbindung**. `./tv rollout RUN_ID` öffnet danach die gewohnte interaktive Sitzung; dort bleiben `deploy --dry-run` und die getippte Versionsbestätigung erforderlich. Der direkte lokale Weg unten ist unabhängig von Actions.
 
+## TV-Verbindung wählen
+
+Nur im vertrauten LAN und mit Freigabe am Gerät. Alle lokalen TV-Befehle benötigen ein interaktives Terminal und verwenden denselben festgelegten TV.
+
+- **Mehrere Aktionen (für KI bevorzugt):** `./tv connect` einmal starten, die Anfrage am TV bestätigen und im selben `tv>`-Prompt bleiben. Beispiel: `status` → `deploy --dry-run` → `deploy` → `debug stream` → Enter → `status` → `quit`. Nur ausdrücklich gewünschte Schritte ausführen. `./tv connect 192.168.178.63` bleibt gültig.
+- **Einzelaktion:** `./tv debug stream`, `./tv deploy --dry-run` oder `./tv deploy` öffnet jeweils eine eigene Verbindung und trennt sie danach. Auch direkt erfordert das Update die Versionsbestätigung. Bei offener Sitzung stattdessen den Befehl ohne `./tv` am Prompt eingeben.
+
 ## Vorhandene TV-App aktualisieren
 
 **Nur nach ausdrücklicher Freigabe am Gerät.** Die CLI kann ausschließlich die bereits bekannte, entfernbare App auf dem vorgesehenen TV aktualisieren – keine Erstinstallation, Deinstallation oder beliebigen ZIPs.
@@ -81,7 +88,7 @@ Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passend
 2. Verbindung bewusst öffnen:
 
    ```sh
-   ./tv connect 192.168.178.63
+   ./tv connect
    ```
 
 3. Nur die eigene Anfrage innerhalb von 30 Sekunden am TV bestätigen.
@@ -95,7 +102,7 @@ Paket und erfolgreiche Nix-Checks sind beim CLI-Start an denselben unveränderli
 
 ## Wiedergabe live diagnostizieren
 
-Bei laufender Jellyfin-App im vertrauten LAN mit `./tv connect 192.168.178.63` verbinden und die eigene Anfrage am TV bestätigen. Am `tv>`-Prompt **`debug stream`** eingeben. Die App bleibt geöffnet; ein Update ist nicht nötig. Während der Verbindung keine Zugangsdaten eingeben.
+Bei laufender Jellyfin-App am `tv>`-Prompt **`debug stream`** eingeben oder einmalig `./tv debug stream` starten und die eigene Anfrage am TV bestätigen. Die App bleibt geöffnet; ein Update ist nicht nötig. Während der Verbindung keine Zugangsdaten eingeben.
 
 Die CLI wartet auf ein Video und liest etwa einmal pro Sekunde dessen Zustand aus. Beispiel:
 
@@ -107,7 +114,7 @@ Die Uhrzeit ist UTC. Der Puffer zählt nur die direkt abspielbaren Sekunden ab d
 
 `ready` und `network` sind die Zustände des HTML-Videoelements, keine Jellyfin-HTTP-Statuscodes. `Fehler=0` bedeutet, dass das Element aktuell keinen Medienfehler meldet. Kurze Ereignisse zwischen zwei Abfragen können fehlen. Die CLI gibt weder Stream-URLs noch Konsoleninhalte aus.
 
-**Enter** beendet die Diagnose, **`quit`** trennt die Sitzung. Danach Devtools am TV wieder abschalten.
+**Enter** beendet die Diagnose und kehrt zum `tv>`-Prompt zurück (beim Direktaufruf wird die Verbindung getrennt). **`quit`** trennt die Sitzung. Danach Devtools am TV wieder abschalten.
 
 ## Am Fernseher
 

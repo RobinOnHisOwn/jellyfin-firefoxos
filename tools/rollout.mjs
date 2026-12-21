@@ -176,10 +176,10 @@ export async function deployMain(call, pkg, log, pause, checkHead) {
   await update(call, before, pkg, log, pause, checkHead);
 }
 
-export async function runSession(call, ask, check, log, pause) {
-  log(commands);
-  while (true) {
-    const command = (await ask('tv> ')).trim();
+export async function runSession(call, ask, check, log, pause, once) {
+  if (!once) log(commands);
+  do {
+    const command = once ?? (await ask('tv> ')).trim();
     if (command === 'quit') return;
     if (!['status','debug stream','deploy --dry-run','deploy'].includes(command)) {
       log(commands);
@@ -188,6 +188,7 @@ export async function runSession(call, ask, check, log, pause) {
     const pkg = command.startsWith('deploy') ? check() : null;
     const before = await inspect(call);
     log(host + ' · Viera/Gecko 34 · Jellyfin TV ' + before.version + (before.active ? ' läuft' : ' gestoppt'));
+    if (command === 'debug stream' && once && !before.active) throw Error('Jellyfin TV zuerst starten.');
     if (command === 'debug stream' && before.active) {
       if (await debugStream(call, before.apps, ask, log, pause) === 'quit') return;
     }
@@ -201,9 +202,11 @@ export async function runSession(call, ask, check, log, pause) {
     log('Die App wird neu gestartet. Laufende Wiedergabe endet; erneute Anmeldung kann nötig sein.');
     const confirmation = 'UPDATE ' + pkg.version;
     if (await ask('Zur Bestätigung „' + confirmation + '“ eingeben: ') !== confirmation) {
-      log('Abgebrochen. Keine Änderungen am TV.');
+      const message = 'Abgebrochen. Keine Änderungen am TV.';
+      if (once) throw Error(message);
+      log(message);
       continue;
     }
     await update(call, before, pkg, log, pause);
-  }
+  } while (!once);
 }

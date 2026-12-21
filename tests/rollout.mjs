@@ -9,8 +9,13 @@ function cli(...args) {
 }
 
 assert.match(cli('--help').stdout, /deploy --dry-run/);
-assert.match(cli('--help').stdout, /debug stream/);
-for (const args of [['deploy'], ['connect'], ['status'], ['connect', '8.8.8.8'],
+assert.match(cli('--help').stdout, /\.\/tv debug stream/);
+assert.match(cli('--help').stdout, /\.\/tv deploy/);
+for (const args of [['deploy'], ['deploy','--dry-run'], ['connect'], ['debug','stream']]) {
+  assert.match(cli(...args).stderr, /Terminal/);
+}
+for (const args of [['deploy','--yes'], ['debug'], ['debug stream'], ['debug','stream','--yes'],
+  ['deploy','--dry-run','--yes'], ['status'], ['connect', '8.8.8.8'],
   ['connect', '192.168.178.63', '--yes'], ['check', '--force'], ['preview', '1.2.3.4']]) {
   const result = cli(...args);
   assert.notEqual(result.status, 0);
@@ -147,7 +152,7 @@ function simulate(options={}) {
         if (!options.videos.length) enter('');
         await new Promise(resolve=>setImmediate(resolve));
       }
-    });
+    },options.once);
   }
   const auto = (checkHead = () => {}) => deployMain(call, pkg, line=>logs.push(line), async()=>{}, checkHead);
   return {run,auto,calls,writes,logs,chunks,checks:()=>checks};
@@ -157,6 +162,27 @@ const video = {
   mozDecodedFrames:311, getVideoPlaybackQuality:()=>({droppedVideoFrames:2}),
   src:'https://synthetic-sensitive', buffered:{length:2,start:i=>[10,30][i],end:i=>[15,50][i]}
 };
+const direct = simulate({once:'debug stream',videos:[video]});
+await direct.run();
+assert.deepEqual(direct.writes,['getAppActor','evaluateJS']);
+assert.equal(direct.checks(),0);
+assert.ok(!direct.logs.includes('tv> '));
+const dry = simulate({once:'deploy --dry-run'});
+await dry.run();
+assert.equal(dry.checks(),1);
+assert.deepEqual(dry.writes,[]);
+assert.ok(!dry.logs.includes('tv> '));
+const cancel = simulate({once:'deploy'});
+await assert.rejects(cancel.run('nein'),/Abgebrochen/);
+assert.deepEqual(cancel.writes,[]);
+const once = simulate({once:'deploy'});
+await once.run('UPDATE 0.10.0');
+assert.equal(once.writes.at(-1),'launch');
+assert.ok(!once.logs.includes('tv> '));
+const shared = simulate({videos:[video]});
+await shared.run('status','deploy --dry-run','deploy','UPDATE 0.10.0','debug stream','status','quit');
+assert.deepEqual(shared.writes.slice(-3),['launch','getAppActor','evaluateJS']);
+assert.equal(shared.calls.at(-1),'listRunningApps');
 const debug = simulate({videos:[null,video,{...video,currentTime:20,paused:true,error:{code:3},
   mozDecodedFrames:undefined,getVideoPlaybackQuality:undefined}]});
 await debug.run('debug stream','status','quit');
