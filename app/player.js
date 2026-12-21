@@ -72,7 +72,32 @@
     var playlist, media, buffer, url, pending, watchdog, hide, retryTimer;
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
-    var state = '';
+    var state = '', progressTimer, observed = null, stalled = 0, lastGap = null, gapAttempts = 0;
+    function checkProgress() {
+      if (closed) return;
+      progressTimer = root.setTimeout(checkProgress, 1000);
+      var time = video.currentTime;
+      if (!ready() || video.paused || video.seeking || video.ended || video.playbackRate === 0 || time !== observed) {
+        observed = time; stalled = 0; return;
+      }
+      if (++stalled >= 45) { stop('Kein Wiedergabefortschritt.'); return; }
+      if (stalled < 2 || busy || buffer.updating) return;
+      try {
+        for (var i = 0; i < video.buffered.length; i++) {
+          var begin = video.buffered.start(i), end = video.buffered.end(i);
+          if (begin <= time && time < end) return;
+          if (begin <= time) continue;
+          // Gecko 34 can stop just before buffered data without firing waiting/error.
+          if (begin - time > 0.25 || end - begin < 0.1) return;
+          if (begin !== lastGap) { lastGap = begin; gapAttempts = 0; }
+          if (gapAttempts >= 2) { stop('Wiedergabe hängt an einer Pufferlücke.'); return; }
+          gapAttempts++;
+          video.currentTime = begin + 0.05;
+          observed = video.currentTime; stalled = 0;
+          return;
+        }
+      } catch (e) { stop('Videoposition nicht verfügbar.'); }
+    }
     function timeLabel() {
       status.textContent = state + (playlist ? ' · ' + clock(target === null ? video.currentTime : target) + ' / ' + clock(playlist.duration) : '');
     }
@@ -114,7 +139,7 @@
         paused: started ? video.paused : keepPaused
       } : null;
       root.clearTimeout(watchdog); root.clearTimeout(hide);
-      root.clearTimeout(retryTimer);
+      root.clearTimeout(retryTimer); root.clearTimeout(progressTimer);
       if (pending) pending.abort();
       if (started) {
         report('/Stopped', !!error);
@@ -213,6 +238,7 @@
             var rangeStart = video.buffered.length ? video.buffered.start(0) : 0;
             video.currentTime = Math.max(target, rangeStart);
             target = null;
+            if (!progressTimer) progressTimer = root.setTimeout(checkProgress, 1000);
             if (!keepPaused) play();
             else { root.clearTimeout(watchdog); show('Pause'); }
           }

@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand:** [0.5.0 wurde auf dem TV installiert und gestartet](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/actions/runs/50762990581). **0.6.0** überarbeitet die TV-Oberfläche und ergänzt ein optionales 4K-Profil. Der 4K-Decoder und die tatsächliche Ausgabeauflösung des Panasonic sind noch nicht bestätigt.
+**Stand:** **0.6.0 läuft auf dem TV**; bei einer lesenden Diagnose wurde ein Hänger knapp vor dem nächsten geladenen Pufferbereich gemessen. **0.6.1** ergänzt lokal eine begrenzte Korrektur kleiner Pufferlücken; noch nicht auf dem TV geprüft. Der 4K-Decoder und die tatsächliche Ausgabeauflösung des Panasonic bleiben unbestätigt. [Diagnose und Testgrenzen](docs/journal/2026-12-21-playback-stall-investigation.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -36,9 +36,8 @@ Die Shell stellt Node und FFmpeg bereit. Keine Installation mit npm und keine la
 | `devenv build outputs.app` | App bauen; der ausgegebene Store-Pfad enthält `app/` und `application.zip` |
 | `./tv check` | Geprüftes ZIP samt Version, Größe und Prüfsumme anzeigen |
 | `./tv smoke` | Tastatur, Layout, synthetischen Login und IndexedDB im echten Firefox 45 prüfen |
-| `devenv shell -- decoder-test` | Optional: synthetisches H.264/AAC in 1080p und 2160p in lokalem Chrome/Chromium dekodieren |
 
-Der Decodertest benötigt einen separat vorhandenen Chrome/Chromium; über `CHROME` lässt sich dessen ausführbarer Pfad setzen. Er prüft weder TV-Decoder noch hörbare Tonausgabe.
+Die automatisierten Tests benötigen keinen zusätzlichen Browser auf dem Host. Firefox 45 läuft isoliert in der VM; tatsächliche Dekodierung und Langzeitwiedergabe müssen am Panasonic geprüft werden.
 
 Quellen ändern, Tests wiederholen. Kein Versionssprung für reine Tooling-/Dokumentationsänderungen. Vor einem App-Release die Version in `app/manifest.webapp` **und** `app/api.js` gemeinsam erhöhen.
 
@@ -86,7 +85,7 @@ Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passend
 
 3. Nur die eigene Anfrage innerhalb von 30 Sekunden am TV bestätigen.
 4. Am `tv>`-Prompt zunächst `status`, dann `deploy --dry-run` verwenden. Der Dry-run liest nur.
-5. Erst `deploy` und die **exakt angezeigte** Bestätigung, z. B. `UPDATE 0.6.0`, erlauben den Upload. Nur höhere Versionen werden angenommen.
+5. Erst `deploy` und die **exakt angezeigte** Bestätigung, z. B. `UPDATE 0.6.1`, erlauben den Upload. Nur höhere Versionen werden angenommen.
 6. Mit `quit` trennen, Devtools wieder abschalten und **erst danach** anmelden.
 
 Es gibt keinen automatischen Reconnect, Installations-Retry oder Rollback. Nach unbestätigter Installation **nicht blind erneut deployen**: Version am Gerät oder in einer bewusst neu geöffneten Sitzung mit `status` prüfen. „Läuft“ bestätigt nur die TV-Prozessliste, nicht Bild oder Ton.
@@ -113,7 +112,7 @@ Der Login-Token wird nach ausdrücklicher Freigabe **unverschlüsselt in localSt
 | HTTPS-Anmeldung scheitert | Serveradresse, Zertifikatskette und Uhrzeit prüfen. Gecko 34 vertraut nicht automatisch heutigen Zertifikaten. **TLS nicht abschalten, nicht auf HTTP ausweichen.** |
 | Gespeicherter Login, Server gerade offline | **Erneut versuchen**; Netzwerkfehler erhalten den Token. 401/403 erfordern eine neue Anmeldung. |
 | CLI meldet falsches Gerät, App oder Version | Stoppen und Identität/Version klären. Die Schutzprüfung nicht umgehen. |
-| Lokal grün, am TV kein Bild/Ton | Noch keine Hardwarefreigabe: Firefox 45 und Chrome ersetzen keinen Panasonic-Test. |
+| Lokal grün, am TV kein Bild/Ton | Noch keine Hardwarefreigabe: Firefox 45 und lokale Player-Regressionen ersetzen keinen Panasonic-Test. |
 
 ## Weiterführend
 
