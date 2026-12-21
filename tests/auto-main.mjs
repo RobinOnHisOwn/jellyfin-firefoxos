@@ -17,7 +17,7 @@ try {
     const cp=require('node:child_process'), net=require('node:net');
     const original=cp.execFileSync;
     cp.execFileSync=(cmd,args,opts)=>{
-      if(cmd==='gh') return JSON.stringify({protected:true,commit:{sha:'${sha}'}});
+      if(cmd==='gh') return JSON.stringify({protected:false,commit:{sha:'${sha}'}});
       return original(cmd,args,opts);
     };
     net.createConnection=()=>{throw Error('fixture-connection-only');};
@@ -26,7 +26,7 @@ try {
   const env = {
     PATH:process.env.PATH, GH_TOKEN:'synthetic', TV_ZIP:file, TV_SHA256:digest,
     TV_VERSION:manifest.version, GITHUB_ACTIONS:'true', RUNNER_ENVIRONMENT:'self-hosted',
-    GITHUB_EVENT_NAME:'push', GITHUB_REF:'refs/heads/main', GITHUB_REF_PROTECTED:'true',
+    GITHUB_EVENT_NAME:'push', GITHUB_REF:'refs/heads/main', GITHUB_REF_PROTECTED:'false', RUNNER_NAME:'github-runner',
     GITHUB_RUN_ATTEMPT:'1', GITHUB_SHA:sha, GITHUB_REPOSITORY:repo,
     GITHUB_WORKFLOW_REF:repo+'/.github/workflows/tv.yml@refs/heads/main'
   };
@@ -38,7 +38,7 @@ try {
   for(const patch of [
     {TV_SHA256:'0'.repeat(64)}, {TV_VERSION:'9.0.0'}, {GH_TOKEN:''},
     {GITHUB_RUN_ATTEMPT:'2'}, {GITHUB_REF:'refs/heads/feature'},
-    {GITHUB_REF_PROTECTED:'false'}, {RUNNER_ENVIRONMENT:'github-hosted'}
+    {RUNNER_NAME:'other'}, {RUNNER_ENVIRONMENT:'github-hosted'}
   ]) {
     const result=run(patch);
     assert.notEqual(result.status,0);

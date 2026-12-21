@@ -50,17 +50,13 @@ Quellen ändern, Tests wiederholen. Kein Versionssprung für reine Tooling-/Doku
 
 Ein Push kann die laufende TV-App schließen und eine neue Anmeldung erfordern. Firmware-Schutz bleibt aktiv: **Die eigene Debugger-Anfrage am TV innerhalb von 30 Sekunden bestätigen.** Bei ausgeschaltetem TV oder fehlender Freigabe endet der Versuch ohne Reconnect.
 
-### Einmalige Einrichtung
+### Vor dem nächsten Push
 
-Noch nicht aktiviert: Das Repo hat derzeit keine verifizierte LAN-Runner-Freigabe und `main` ist ungeschützt.
+Den TV einschalten und Devtools nur für das Update aktivieren. Wenn im [Workflow](.github/workflows/tv.yml) der Schritt **Update the existing TV app once** beginnt, die eigene Anfrage am TV bestätigen. Danach Devtools abschalten und erst dann anmelden. Keine Portweiterleitung einrichten.
 
-1. `main` mit erforderlichem Review und erfolgreichen Checks schützen. Wer den Workflow ändern darf, kann auf dem Deploy-Runner Code ausführen.
-2. Einen **dedizierten bzw. kurzlebigen Linux-x64-Runner** im vertrauenswürdigen TV-LAN bereitstellen, mit Node ≥ 24, GitHub CLI und unzip im PATH. Keine fremden Workloads oder privaten Zugangsdaten darauf betreiben.
-3. Die Runner-Gruppe serverseitig auf dieses private Repository und **ausschließlich** `RobinOnHisOwn/jellyfin-firefoxos/.github/workflows/tv.yml@refs/heads/main` beschränken. PRs dürfen den Runner nicht nutzen. Keinen geteilten Runner pauschal freigeben.
-4. Den tatsächlich freigegebenen Gruppennamen als Repository-Variable **`TV_RUNNER_GROUP`** setzen. Ohne diese Variable oder geschütztes `main` wird der Deploy-Job übersprungen; die Build-Zusammenfassung nennt die Voraussetzung.
-5. [Workflow](.github/workflows/tv.yml) regulär nach `main` integrieren. Kein Portforwarding zum TV einrichten. Devtools nur für einen geplanten Rollout aktivieren, danach wieder abschalten und erst dann anmelden.
+Der Deploy nutzt den vorhandenen Organisationsrunner **`github-runner`** auf `compute` (`self-hosted`, `Linux`, `X64`). Nix und jq sind dort vorhanden. Der Job stellt Node.js, GitHub CLI und unzip aus dem Nixpkgs-Pin in `devenv.lock` bereit. Weder eine Repository-Variable noch Branch Protection sind zum Start erforderlich.
 
-Die Einrichtung von Runner, Gruppenzugriff und Branch Protection geschieht nicht durch den Workflow. Sind die Voraussetzungen erfüllt, braucht jeder neue `main`-Push **keinen manuellen Workflow-Start und keine getippte CLI-Bestätigung** mehr.
+**Vertrauensgrenze:** Wer auf `main` schreiben kann, kann Code auf dem LAN-Runner ausführen. Die Gruppe `Default` ist organisationsweit auch für öffentliche Repositories freigegeben. Der Namenscheck verhindert Verwechslungen, isoliert aber keine Jobs. Branch-Schutz und engerer Gruppenzugriff bleiben empfehlenswert.
 
 ### Verhalten und Fehlerfälle
 
@@ -109,6 +105,7 @@ Der Login-Token wird nach ausdrücklicher Freigabe **unverschlüsselt in localSt
 
 | Problem | Nächster Schritt |
 | --- | --- |
+| Deploy übersprungen oder wartet | Bei PR, manuellem Start oder Wiederholung ist „skipped“ beabsichtigt. Bei „queued“ Verfügbarkeit und Labels des Organisationsrunners prüfen. |
 | Build/Download scheitert | Den ersten Nix-/Downloadfehler prüfen; zunächst `./tv check` ohne TV-Verbindung wiederholen. |
 | HTTPS-Anmeldung scheitert | Serveradresse, Zertifikatskette und Uhrzeit prüfen. Gecko 34 vertraut nicht automatisch heutigen Zertifikaten. **TLS nicht abschalten, nicht auf HTTP ausweichen.** |
 | Gespeicherter Login, Server gerade offline | **Erneut versuchen**; Netzwerkfehler erhalten den Token. 401/403 erfordern eine neue Anmeldung. |

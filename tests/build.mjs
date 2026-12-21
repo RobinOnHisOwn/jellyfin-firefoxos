@@ -7,6 +7,9 @@ assert.ok(existsSync('devenv.nix'), 'devenv is the build entry point');
 assert.ok(!existsSync('flake.nix'), 'no parallel flake build definition');
 assert.match(read('tv'), /exec devenv shell -- tv "\$@"/);
 assert.doesNotMatch(read('tools/tv.mjs'), /'flake'|path:\./);
+const workflow = read('.github/workflows/tv.yml');
+assert.doesNotMatch(workflow, /TV_RUNNER_GROUP|github\.ref_protected|GITHUB_REF_PROTECTED/,
+  'a private main push needs neither a runner variable nor branch protection');
 const lock = JSON.parse(read('devenv.lock'));
 const pkgs = lock.nodes[lock.nodes[lock.root].inputs.nixpkgs].locked;
 assert.equal(pkgs.rev, '048a61b1bf7f1d58f3103da0f7f4b2da8e5c261c', 'migration preserves nixpkgs');

@@ -15,13 +15,13 @@ export function checkMainPush(env, get = github) {
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'self-hosted' ||
       env.GITHUB_REPOSITORY !== repo || env.GITHUB_EVENT_NAME !== 'push' ||
       env.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/tv.yml@refs/heads/main' ||
-      env.GITHUB_REF !== 'refs/heads/main' || env.GITHUB_REF_PROTECTED !== 'true' ||
+      env.GITHUB_REF !== 'refs/heads/main' || env.RUNNER_NAME !== 'github-runner' ||
       env.GITHUB_RUN_ATTEMPT !== '1' || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA)) {
-    throw Error('Nur der erste Lauf eines geschützten main-Pushs darf automatisch installieren.');
+    throw Error('Nur der erste main-Push-Lauf auf github-runner darf automatisch installieren.');
   }
   const main = get('branches/main');
-  if (main.protected !== true || main.commit?.sha !== env.GITHUB_SHA) {
-    throw Error('Kein aktueller geschützter main-Stand. Rollout gestoppt.');
+  if (main.commit?.sha !== env.GITHUB_SHA) {
+    throw Error('Kein aktueller main-Stand. Rollout gestoppt.');
   }
 }
 

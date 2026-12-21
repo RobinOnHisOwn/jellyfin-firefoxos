@@ -84,17 +84,15 @@ jobs:
         env:
           EXPECTED: ${{ steps.package.outputs.sha }}
           UPLOADED: ${{ steps.upload.outputs.artifact-digest }}
-          LAN_GROUP: ${{ vars.TV_RUNNER_GROUP }}
         run: |
           [[ -n "$EXPECTED" && "$EXPECTED" == "$UPLOADED" ]] || exit 1
           {
             echo "## Jellyfin TV $TV_VERSION · $GITHUB_SHA"
             echo "SHA-256: $EXPECTED"
-            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_PROTECTED" == true && -n "$LAN_GROUP" && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
               echo "Automatischer LAN-Rollout folgt. Eigene Anfrage am TV bestätigen."
             else
-              echo "Kein automatischer Rollout: nur erster Push-Lauf auf geschütztem main mit TV_RUNNER_GROUP."
-              echo "Bei fehlender Runner-Gruppe oder Branch Protection: Einrichtung in README.md prüfen."
+              echo "Kein automatischer Rollout: nur der erste Lauf eines Pushs auf main installiert."
             fi
             echo "Manueller Vergleich ohne TV: ./tv verify $GITHUB_RUN_ID"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -104,32 +102,44 @@ jobs:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.repository == 'RobinOnHisOwn/jellyfin-firefoxos' &&
-      github.event.repository.private && github.ref_protected &&
-      github.run_attempt == 1 && vars.TV_RUNNER_GROUP != ''
-    runs-on:
-      group: ${{ vars.TV_RUNNER_GROUP }}
-      labels: [self-hosted, Linux, X64]
+      github.event.repository.private && github.run_attempt == 1
+    runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: read
       actions: read
     concurrency:
       group: jellyfin-tv-device
       cancel-in-progress: false
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
-      - name: Runner prerequisites
+      - name: Check the compute runner before checkout
         run: |
-          command -v node gh unzip
-          node -e 'if (+process.versions.node.split(".")[0] < 24) process.exit(1)'
+          [[ "$RUNNER_NAME" == github-runner ]] || { echo "::error::Unexpected LAN runner"; exit 1; }
+          command -v nix
+          command -v jq
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Provide deployment tools from the project pin
+        shell: bash
+        run: |
+          rev=$(jq -er '.nodes as $n | $n[$n[.root].inputs.nixpkgs].locked.rev' devenv.lock)
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          pkgs="github:NixOS/nixpkgs/$rev"
+          nix build --no-link --print-out-paths "$pkgs#nodejs" "$pkgs#gh" "$pkgs#unzip" |
+            while read -r path; do echo "$path/bin"; done >> "$GITHUB_PATH"
+
       - name: Create isolated download directory
         id: temporary
-        run: echo "dir=$(mktemp -d "$RUNNER_TEMP/jellyfin-tv.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+        run: |
+          command -v gh
+          command -v unzip
+          node -e 'if (+process.versions.node.split(".")[0] < 24) process.exit(1)'
+          dir=$(mktemp -d "$RUNNER_TEMP/jellyfin-tv.XXXXXXXX")
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
