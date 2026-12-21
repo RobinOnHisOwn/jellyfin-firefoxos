@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
-exec nix run --no-write-lock-file path:.#tv -- "$@"
+exec devenv shell -- tv "$@"

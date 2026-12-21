@@ -5,9 +5,12 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { host, commands, runSession, validateManifest } from './rollout.mjs';
 import { transport } from './rdp.mjs';
+import { verifyRun } from './github.mjs';
 
 const help = `Jellyfin TV – Aufruf im Projekt:
   ./tv check             Tests, ZIP, Version und SHA-256
+  ./tv verify RUN_ID     GitHub-Artefakt mit lokalem ZIP vergleichen (ohne TV)
+  ./tv rollout RUN_ID    Erst vergleichen, dann interaktive TV-Sitzung öffnen
   ./tv preview           Offline-Vorschau ohne TV
   ./tv smoke             Isolierter Firefox-45-Test
   ./tv connect ${host}   Eine interaktive TV-Sitzung (nur im vertrauten LAN)
@@ -16,20 +19,19 @@ In der Sitzung: ${commands}
 Nur deploy mit Bestätigung aktualisiert die installierte App. Keine Neuinstallation.`;
 
 function checkedPackage() {
-  // The Nix launcher fixes cwd to one immutable source snapshot, including the tests.
-  console.log('Prüfe App und Rollout-CLI …');
-  execFileSync('nix', ['--quiet', 'flake', 'check', 'path:.'], {stdio:'inherit'});
-  const dir = execFileSync('nix', ['build', '--no-link', '--print-out-paths', 'path:.'],
-    {encoding:'utf8', stdio:['ignore','pipe','inherit']}).trim();
+  // The devenv launcher builds the checks and ZIP before entering this snapshot.
+  const dir = process.env.TV_PACKAGE;
+  if (!dir) throw Error('Bitte den geprüften Launcher ./tv verwenden.');
+  console.log('App und Rollout-CLI: Nix-Prüfungen bestanden.');
   const path = dir + '/application.zip';
   const version = validateManifest(JSON.parse(execFileSync('unzip', ['-p', path, 'manifest.webapp'], {encoding:'utf8'})));
   const bytes = readFileSync(path);
   const digest = createHash('sha256').update(bytes).digest('hex');
   console.log(`Jellyfin TV ${version} · ${bytes.length} Bytes\n${path}\nSHA-256 ${digest}`);
-  return {version, bytes};
+  return {version, bytes, digest};
 }
 
-async function session() {
+async function session(check) {
   console.log('Bitte nur die eigene Debugger-Anfrage am TV bestätigen (30 Sekunden).');
   const nc = spawn(process.env.TV_NC, [host, '52222'], {stdio:['pipe','pipe','inherit']});
   const link = transport(nc.stdout, nc.stdin);
@@ -43,7 +45,7 @@ async function session() {
       try { return await rl.question(prompt, {signal:link.signal}); }
       catch (error) { throw link.signal.reason ?? error; }
     };
-    await runSession(link.call, ask, checkedPackage, console.log, pause);
+    await runSession(link.call, ask, check, console.log, pause);
   } finally {
     rl.close();
     link.close();
@@ -55,12 +57,17 @@ async function main(args) {
   const [action, address] = args;
   if (!args.length || (args.length === 1 && ['--help','help','-h'].includes(action))) return console.log(help);
   if (args.length === 1 && action === 'check') return checkedPackage();
-  if (args.length === 1 && ['preview','smoke'].includes(action)) {
-    return execFileSync('nix', ['run', 'path:.#webide', '--', '--' + action], {stdio:'inherit'});
+  if (args.length !== 2 || !(['verify','rollout'].includes(action) || (action === 'connect' && address === host))) {
+    throw Error(help);
   }
-  if (args.length !== 2 || action !== 'connect' || address !== host) throw Error(help);
-  if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Interaktives Terminal erforderlich.');
-  await session();
+  if (action !== 'verify' && (!process.stdin.isTTY || !process.stdout.isTTY)) {
+    throw Error('Interaktives Terminal erforderlich.');
+  }
+  if (action === 'connect') return session(checkedPackage);
+  const pkg = checkedPackage();
+  const sha = verifyRun(address, pkg);
+  console.log('GitHub-Lauf ' + address + ' · main ' + sha + ' · ZIP stimmt überein.');
+  if (action === 'rollout') await session(() => pkg);
 }
 
 main(process.argv.slice(2)).catch(error => {

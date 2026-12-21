@@ -1,6 +1,6 @@
 # Panasonic rollout CLI — 2026-12-20
 
-Implemented the [rollout plan](../plans/2026-12-20-tv-rollout.md) in the app worktree. See the [operator guide](../../README.md#rollout-cli) for commands and recovery. No deployment, device connection, real credentials or changes to the TV app package.
+Implemented the [rollout plan](../plans/2026-12-20-tv-rollout.md) in the app worktree. See the [operator guide](../../README.md#vorhandene-tv-app-aktualisieren) for commands and recovery. No deployment, device connection, real credentials or changes to the TV app package.
 
 ## Evidence
 
