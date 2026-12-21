@@ -120,6 +120,47 @@ The 14 model cases cover the measured cleanup trigger, repeated 2160p/1080p epoc
 
 Owner subsequently requested publication of the feature branch. Review found that the existing `waiting()` guard treated the temporary detach pause like an owner pause and could skip the attachment watchdog. Added two failing cases (playing/paused), then restricted that exemption to an already-established position (`target === null`). The replacement source now times out if it never opens. Re-review found no remaining actionable local findings; all final checks above were rerun after this production edit. Publication authorizes the feature PR, not merging, activation or a new TV connection.
 
+## 0.6.2 recurrence reported after about one minute
+
+Owner reports another hang and playback termination, later clarified as **1 minute 4 seconds until termination**, returning to the **Jellyfin film details**, with **no visible error message**. This points to a player-level return rather than an observed full-app exit. **The reported 64 seconds are not a sampled final media position or independently measured timeout.** New read-only investigation is isolated in `fix/tv-mse-reset-hang`, created from freshly fetched main `c5984a5ba28e6d8e0552490721622c4f294e8306`. No new implementation change.
+
+**Verified live:** PR #6 was integrated on 2026-12-21 at 11:51:10 UTC. [Main run 50794378789](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/actions/runs/50794378789) passed check and deploy; deploy completed 11:54:39 UTC. Jellyfin SessionManager log entries for the later attempt identify client **0.6.2**, at 12:03:57.995 and 12:05:52.185 UTC. The associated transcode log starts at 12:03:56 and finishes at 12:05:50 UTC: media time **10:08.84**, reported speed **5.32×**, no searched encoding/allocation/invalid-data markers, FFmpeg exit **0**. Only sanitized metadata was returned; no media title/path, request URL, token or body. Server-side throughput/exit do not prove TV delivery or decoding.
+
+**Unknown:** exact final media position, app error text, whether a byte-budget boundary was reached, and whether reattachment or a later decoder/no-progress condition caused termination. A duration near a minute is compatible with a budget boundary but does not establish one. Owner saw no error text; do not infer that `stop(error)` was not called. `client.js::launch()` normally renders details and then the error, and the player also has an error-free ended/stop path. Distinguishing those paths requires recording media events, source changes and the message element across the return. Proposed a freshly authorized read-only capture attached before start and continuing through termination, with no playback-stop timer or RAM patch. No new TV connection, runtime patch, seek, deployment or server mutation. A device capture still requires fresh connection authorization; do not silently reuse the earlier RAM-test consent.
+
+## 0.6.2 read-only capture: first rebuild fails before metadata
+
+Fresh owner authorization covered one new read-only connection, attached before playback. Verified device/app and version 0.6.2. Passive media listeners, a bounded observation queue, DOM message classification and NetworkActivity metadata only; no player/API wrapping, playback-stop timer, runtime code patch, credentials, raw URLs, headers or bodies. Owner then selected From-start and reported termination. The diagnostic captured through the return, removed its own listeners/observer/marker and disconnected at **12:21:36.271 UTC**, without reconnect. The nine-minute safety timer only removes observational listeners, never stops video. Sanitized capture: `/tmp/jffos-read-062.WvQqMtsf/capture.jsonl`.
+
+| Host UTC | Observed state |
+| --- | --- |
+| 12:20:06.305 | Ready before play; details already contain a prior no-progress message classification |
+| 12:20:24.981 | New video, clock zero; that earlier message is gone |
+| 12:21:32.907 | Clock **64.520022**, playing, readyState 3, error null, buffered **0–72**, source generation 1 |
+| 12:21:33.105 | Init requested again; 304 on the network (conditional/cache validation, not proof of an XHR failure) |
+| 12:21:33.230 | Request activity for target segment 16 after reinitialization |
+| 12:21:33.419 | Same video had reached source generation 2 with readyState **0**, empty ranges and no second loadedmetadata event; app returns to details with **position-error** classification |
+| 12:21:36.261 | Diagnostic listener cleanup confirmed, then disconnect |
+
+Media events use the TV's own clock, which differs from host timestamps; do not directly subtract those two clocks. Init/segments 0–18 have successful initial responses; no failed media response was observed. No `ended`, stop-key or media-error event explains this return. The app issues its scoped encoding DELETE and session stop, rather than disappearing as a full-app crash. Current attempt aborts immediately at the source transition, **not after a 45-second timeout**. No second PlaybackInfo/profile transition was observed. `responseContent` byte counts were not available, so no transferred-byte sum is asserted; the same-node source change and repeated init identify the existing budget-rebuild path.
+
+**Diagnosis:** the `updated()` startup/resume path can set `video.currentTime` before the replacement media element has metadata. Its catch reports `Videoposition nicht verfügbar.` and stops playback. The capture records the matching error class and HAVE_NOTHING state, not a native exception stack. [B2G 34 HTMLMediaElement::Seek](https://hg.mozilla.org/releases/mozilla-b2g34_v2_1/file/tip/content/html/content/src/HTMLMediaElement.cpp#l1423) explicitly throws INVALID_STATE at HAVE_NOTHING; [MediaSourceDecoder::GetSeekable](https://hg.mozilla.org/releases/mozilla-b2g34_v2_1/file/tip/content/media/mediasource/MediaSourceDecoder.cpp) uses 0–duration for finite duration, as this player already sets. Cached/fast fragments can expose the missing metadata barrier; the exact cache/decoder scheduling on Panasonic was not intercepted.
+
+### 0.6.3 local correction and regression
+
+Reproduced red with a video setter that rejects currentTime at readyState 0, resetting readiness on load: both playing/paused late-metadata cases and pending-metadata stop/timeout cases fail in 0.6.2 with the same position-error path. Fix: retain a pending-start flag after the first media append; set the target/play only once metadata is available. `loadedmetadata` and `updateend` converge on the same guarded completion. No further fragments are fetched while waiting, preventing startup from filling the entire movie; the existing attachment watchdog still bounds the wait. Late metadata after Stop is ignored and duplicate metadata cannot rewind an advancing clock.
+
+No dependency, quality, HLS session, byte budget, retry or TV-connection policy change. Version pair is 0.6.3. **20 model cases pass**, including six metadata-ordering/initialization/stop/timeout cases, plus the existing client, gap and session tests. Code was self-reviewed for both event orders, stale events, pause and cleanup. No publication or installation in this step.
+
+Final verification after the last source edit:
+
+- `direnv exec . devenv --no-tui test`: passed against immutable app, including API/client/stall/session/MSE, CLI and FFmpeg checks.
+- `direnv exec . ./tv check`: passed; 0.6.3, **664175 bytes**, `/nix/store/a47cp18cd92d0309j1ys5ww17vyva8hh-jellyfin-tv-probe/application.zip`, SHA-256 `14b296335e0213e5ceb2b307846b978e6d070507a1a9af1dae2b72c1dc34fae8`.
+- `direnv exec . ./tv smoke`: Firefox 45.9.0, `PROBE_OK`, `CLIENT_OK`, `WEBIDE_READY`; VM powered down.
+- `git diff --check`: passed.
+
+**Still open:** Panasonic acceptance of 0.6.3 through repeated actual rebuilds and longer playback. These tests are event/state models and UI smoke, not a claim of hardware decoding or seamless transitions. Installed version remains 0.6.2; no further device connection or deployment.
+
 ## Earlier interpretation and discriminator (superseded by full capture)
 
 **Verified:** this time the clock is **inside** available buffered data, not before its start. The earlier 19.978 ms gap is not the measured condition. The 0.6.1 no-progress termination operates, but small-gap recovery deliberately does not blindly seek within a buffered range. Do not remove that guard or add automatic restart/nudge loops without establishing the cause. Buffered data does not prove that the hardware decoded it successfully.
