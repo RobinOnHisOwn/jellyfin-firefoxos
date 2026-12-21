@@ -7,6 +7,8 @@ assert.ok(existsSync('devenv.nix'), 'devenv is the build entry point');
 assert.ok(!existsSync('flake.nix'), 'no parallel flake build definition');
 assert.match(read('tv'), /exec devenv shell -- tv "\$@"/);
 assert.doesNotMatch(read('tools/tv.mjs'), /'flake'|path:\./);
+assert.ok(!existsSync('tests/playback.mjs'), 'Chrome-only decoder test was removed');
+assert.doesNotMatch(read('devenv.nix'), /scripts\.decoder-test|tests\/playback\.mjs/);
 const workflow = read('.github/workflows/tv.yml');
 assert.doesNotMatch(workflow, /TV_RUNNER_GROUP|github\.ref_protected|GITHUB_REF_PROTECTED/,
   'a private main push needs neither a runner variable nor branch protection');
