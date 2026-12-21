@@ -3,6 +3,7 @@
   var ticks = 10000000;
   var segmentNames = { Intro: 'Intro', Outro: 'Abspann', Recap: 'Rückblick', Preview: 'Vorschau', Commercial: 'Werbung' };
   function choice(value, label) { return { value: value, label: label }; }
+  root.TVQualities = [choice('auto', 'Auto · höchste Qualität'), choice(1080, '1080p'), choice(720, '720p'), choice(2160, '4K · 2160p')];
   function validTime(value) { return typeof value === 'number' && isFinite(value) && value >= 0; }
 
   // One overlay per stream. The catalogue owns session preferences, not track IDs.
@@ -27,15 +28,22 @@
     screen.appendChild(video); screen.appendChild(controls); screen.appendChild(skip); screen.appendChild(menu);
     screen.tabIndex = -1; screen.focus();
     selection.height = prefs.height;
-    var stream = root.JellyfinPlayer(client, item, start, video, status, function (error, ended) {
+    var stream = root.JellyfinPlayer(client, item, start, video, status, function (error, ended, fallback) {
       closed = true;
       requests.forEach(function (xhr) { if (xhr && xhr.abort) xhr.abort(); });
+      if (fallback) {
+        selection.autoMax = fallback.height;
+        selection.paused = fallback.paused;
+        selection.sourceId = stream.tracks.sourceId;
+        transition = { item: item, start: fallback.position, selection: selection };
+      }
       if (ended && prefs.after === 'Wiederholen') {
+        delete selection.autoMax;
         selection.paused = false;
         transition = { item: item, start: 0, selection: selection };
       }
       if (ended && prefs.after === 'Nächste Folge' && next) transition = { item: next, start: 0 };
-      finish(error, transition);
+      finish(fallback ? null : error, transition);
     }, selection);
 
     function update() {
@@ -140,8 +148,11 @@
       controls.className = 'controls withMenu';
       menu.style.display = 'block';
       menu.appendChild(node('strong', '', '↑ ↓ Auswahl  ·  ← → Ändern  ·  OK Übernehmen  ·  Zurück Abbrechen'));
-      row('Qualität', [choice(1080, '1080p'), choice(720, '720p')], prefs.height, function (height) {
-        if (prefs.height !== height) { prefs.height = height; savePreference(); restart(); }
+      row('Qualität', root.TVQualities, prefs.height, function (height) {
+        if (prefs.height !== height) {
+          prefs.height = height; delete selection.autoMax;
+          savePreference(); restart();
+        }
       });
       if (tracks.Audio.length > 1) {
         row('Tonspur', tracks.Audio, tracks.audio, function (index) { if (index !== tracks.audio) { selection.audio = index; restart(); } });
@@ -174,7 +185,8 @@
         function (value) { prefs.zoom = value; savePreference(); video.style.transform = 'scale(' + value + ')'; });
       action('Von vorn', function () { stream.seek(0); });
       action('Beenden', function () { stream.stop(); });
-      menu.appendChild(node('div', 'streamInfo', 'HLS · H.264/AAC · Transcoding · ' +
+      menu.appendChild(node('div', 'streamInfo', (prefs.height === 'auto' ? 'Auto → ' + stream.height + 'p · ' : '') +
+        'HLS · H.264/AAC · Transcoding · ' +
         (video.videoWidth ? video.videoWidth + '×' + video.videoHeight : 'Auflösung unbekannt')));
       update(); focusRow(0);
     }

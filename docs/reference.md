@@ -8,11 +8,11 @@ Mit ←/→ durch die Titel und am Rand zu **Vorherige Seite** bzw. **Nächste S
 
 Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token in der Bild-URL. Fehlt ein Bild oder ist es nicht lesbar, bleibt die Textkarte nutzbar. Es gibt keinen dauerhaften Bibliotheks- oder Bildcache in der App.
 
-## Experimenteller Player (0.5.0)
+## Experimenteller Player (0.6.0)
 
 Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. OK bzw. Play/Pause wechselt zwischen Wiedergabe und Pause, ←/→ springen zehn Sekunden, Zurück oder Stop beendet den Player. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin; die Übernahme der Position durch einen echten Server ist noch nicht geprüft.
 
-Erfordert HTTPS, Transcoding-Berechtigung und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Auf der Detailseite zwischen **1080p/30** (Standard, 3 Mbit/s Video) und **720p/30** (2 Mbit/s) wechseln. Das sind Obergrenzen. Der Server muss auch für kompatible Dateien transcodieren. Kein Direct Play oder Live-TV.
+Erfordert HTTPS, Transcoding-Berechtigung und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Auf der Detailseite oder im Player zwischen **Auto · höchste Qualität** (Standard), **1080p/30** (3 Mbit/s Video), **720p/30** (2 Mbit/s) und **4K · 2160p/30** (15 Mbit/s, H.264 Level 5.1) wechseln. Das sind Obergrenzen. 4K ist experimentell: Der Client prüft den MSE-Codec und hält weniger Segmente im Speicher. Die im Menü angezeigte Videoauflösung ist nicht die Ausgabeauflösung des Panels. Die TV-App meldete bisher einen 1920×1080-Viewport; ein 4K-Stream belegt keine native 4K-Ausgabe. Der Server muss auch für kompatible Dateien transcodieren. Kein Direct Play oder Live-TV.
 
 | Taste | Während der Wiedergabe |
 | --- | --- |
@@ -23,15 +23,17 @@ Erfordert HTTPS, Transcoding-Berechtigung und MediaSource für H.264/AAC in eine
 
 Im Menü lassen sich Qualität, Tonspur und Untertitel bei laufendem oder pausiertem Video ändern. Das startet eine neue Transcoding-Sitzung an derselben Stelle. Jellyfin soll gewählte Untertitel ins Bild einbrennen; kein lokaler Untertitelversatz. Kapitel, Spuren und benachbarte Episoden erscheinen abhängig von den Serverdaten.
 
+**Auto** prüft die MSE-Codec-Meldung und beginnt mit der höchsten unterstützten Stufe (2160p → 1080p → 720p), unabhängig von der CSS-Viewportgröße. Ein positives Codec-Ergebnis ist keine Decoder-Garantie. Bei Decoder-/Pufferfehlern kann Auto eine neue Transcoding-Sitzung auf der nächsten niedrigeren Stufe öffnen, höchstens zweimal. Position, Pause und Spurauswahl bleiben dabei erhalten; die Präferenz bleibt Auto. Die nächste neue Wiedergabe beginnt wieder oben. Bei Anmeldung, Netzwerk, Playlistfehlern, Abbruch oder Ende wird dadurch kein neuer Versuch gestartet. Kein kontinuierliches Bandbreiten-ABR oder automatischer Wiederaufstieg während derselben Wiedergabe. Bereits gespeicherte feste Qualitätswerte werden nicht überschrieben.
+
 Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung, Zoom und **Am Ende** (Stopp, Wiederholen oder bei Serien nächste Folge). Autoplay ist zunächst aus. Qualität, Tempo, Zoom und „Am Ende“ bleiben in `jellyfin.playback` für die zuletzt gespeicherte Kombination aus Server und Benutzer-ID erhalten. Stummschaltung bleibt sitzungsbezogen; Spurindizes werden nicht auf andere Folgen übertragen. Das Menü zeigt die vom Videoelement gemeldete Auflösung. [Funktionsvergleich und Quellen](plans/2026-12-20-player-controls.md).
 
 Bei Netzwerkfehlern, Zeitüberschreitung und HTTP 500/502/503/504 versucht der Player, die HLS-Playlist oder das betroffene Segment nach einer und zwei Sekunden erneut abzurufen. Stopp bricht die Wiederholungen ab. Bei längeren Ausfällen kann die Wiedergabe weiterhin abbrechen.
 
 Der Client fordert nur eigene Jellyfin-Pfade mit Authorization-Header an und übernimmt keine URLs mit Zugangsdaten aus der Serverantwort. Siehe [Player-Plan](plans/2026-12-20-player.md).
 
-Optionaler Decodertest: `devenv shell -- decoder-test` mit lokalem Chrome bzw. Chromium mit H.264/AAC-Unterstützung (`CHROME` kann den Browserpfad vorgeben). Der Test prüft die stummgeschaltete Wiedergabe mit synthetischen 1920×1080-Video- und Audiospuren, lokalem Loopback-Server und temporärem Profil. Er prüft echte MSE-Wiedergabe, nicht die Jellyfin-Installation, Tonausgabe oder den Panasonic-Decoder.
+Optionaler Decodertest: `devenv shell -- decoder-test` mit lokalem Chrome bzw. Chromium mit H.264/AAC-Unterstützung (`CHROME` kann den Browserpfad vorgeben). Der Test prüft die stummgeschaltete Wiedergabe mit synthetischen Video- und Audiospuren in drei Durchläufen (festes 1920×1080, festes 3840×2160 und Auto mit 3840×2160), lokalem Loopback-Server und temporärem Profil. Er prüft echte MSE-Wiedergabe, nicht die Jellyfin-Installation, Tonausgabe oder den Panasonic-Decoder.
 
-Die Oberfläche ist horizontal zentriert: schmale Verbindungsspalte, breitere Bibliotheksfläche und mittige Detailaktionen. Schrift, Karten und Abstände passen sich an Breite und Höhe an; auf kleinen Ansichten wird gescrollt statt verkleinert. Fokusziele bleiben mindestens 44 Pixel hoch. Geprüfte Layouts: 640×360, 960×540, 1280×720, 1920×1080, 3840×2160 sowie 1920×585 mit TV-Tastatur.
+Die Bedienoberfläche lässt an jeder Bildschirmkante 6 % Platz für TV-Beschnitt. Das Video selbst bleibt bildschirmfüllend. Die Startseite zeigt breite Bibliothekskarten, Wiedergabefortschritt und neue Titel in fester Reihenfolge. Der äußere Fokusrahmen lässt Bilder und mehrzeilige Namen frei. Auf der Detailseite stehen Titel, Metadaten und Aktionen links vor einem abgedunkelten Hintergrund. Schrift, Karten und Abstände passen sich an Breite und Höhe an; auf kleinen Ansichten wird gescrollt statt verkleinert. Fokusziele bleiben mindestens 44 Pixel hoch. Geprüfte Layouts: 640×360, 960×540, 1280×720, 1920×1080, 3840×2160 sowie 1920×585 mit TV-Tastatur.
 
 Pfeiltasten wählen Felder aus (helle türkise Fläche, dunkle Schrift und weißer Rahmen), ohne das native Eingabefeld zu fokussieren. **OK** beginnt die Bearbeitung (gelb). Jetzt gehören Pfeiltasten und Backspace der Texteingabe. OK oder Zurück beendet die Bearbeitung, ohne das Formular abzusenden. Auch nach Fokusverlust beim Schließen der Tastatur bleibt das Feld ausgewählt. Das gilt für Serveradresse, Benutzername, Passwort und Suche. Lokal mit simulierten Tasten geprüft; das Verhalten der Panasonic-Tastatur ist noch offen.
 

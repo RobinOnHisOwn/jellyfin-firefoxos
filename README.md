@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Noch kein fertiger Ersatz für einen aktuellen Jellyfin-Client:** Auf dem TV ist die Anmeldung mit **0.3.0** bestätigt. Der lokale Stand **0.5.0** enthält Player und dauerhaften Login, wurde aber noch nicht auf dem Panasonic installiert. Bild, Ton und Datenerhalt nach einem Update sind dort ungeprüft.
+**Stand:** [0.5.0 wurde auf dem TV installiert und gestartet](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/actions/runs/50762990581). **0.6.0** überarbeitet die TV-Oberfläche und ergänzt ein optionales 4K-Profil. Der 4K-Decoder und die tatsächliche Ausgabeauflösung des Panasonic sind noch nicht bestätigt.
 
 ## Schnellstart ohne Fernseher
 
@@ -36,7 +36,7 @@ Die Shell stellt Node und FFmpeg bereit. Keine Installation mit npm und keine la
 | `devenv build outputs.app` | App bauen; der ausgegebene Store-Pfad enthält `app/` und `application.zip` |
 | `./tv check` | Geprüftes ZIP samt Version, Größe und Prüfsumme anzeigen |
 | `./tv smoke` | Tastatur, Layout, synthetischen Login und IndexedDB im echten Firefox 45 prüfen |
-| `devenv shell -- decoder-test` | Optional: synthetisches 1080p-H.264/AAC in lokalem Chrome/Chromium dekodieren |
+| `devenv shell -- decoder-test` | Optional: synthetisches H.264/AAC in 1080p und 2160p in lokalem Chrome/Chromium dekodieren |
 
 Der Decodertest benötigt einen separat vorhandenen Chrome/Chromium; über `CHROME` lässt sich dessen ausführbarer Pfad setzen. Er prüft weder TV-Decoder noch hörbare Tonausgabe.
 
@@ -86,7 +86,7 @@ Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passend
 
 3. Nur die eigene Anfrage innerhalb von 30 Sekunden am TV bestätigen.
 4. Am `tv>`-Prompt zunächst `status`, dann `deploy --dry-run` verwenden. Der Dry-run liest nur.
-5. Erst `deploy` und die **exakt angezeigte** Bestätigung, z. B. `UPDATE 0.5.0`, erlauben den Upload. Nur höhere Versionen werden angenommen.
+5. Erst `deploy` und die **exakt angezeigte** Bestätigung, z. B. `UPDATE 0.6.0`, erlauben den Upload. Nur höhere Versionen werden angenommen.
 6. Mit `quit` trennen, Devtools wieder abschalten und **erst danach** anmelden.
 
 Es gibt keinen automatischen Reconnect, Installations-Retry oder Rollback. Nach unbestätigter Installation **nicht blind erneut deployen**: Version am Gerät oder in einer bewusst neu geöffneten Sitzung mit `status` prüfen. „Läuft“ bestätigt nur die TV-Prozessliste, nicht Bild oder Ton.
@@ -98,7 +98,9 @@ Paket und erfolgreiche Nix-Checks sind beim CLI-Start an denselben unveränderli
 - HTTPS-Jellyfin-Adresse eingeben, mit Passwort oder Quick Connect anmelden. Ein eigenes TV-Konto ohne Administratorrechte verwenden.
 - **Pfeile** wählen Felder/Titel, **OK** öffnet bzw. aktiviert. In Textfeldern beendet OK oder Zurück die Eingabe, ohne das Formular abzusenden.
 - Im Player: **OK** pausiert, **←/→** springen zehn Sekunden, **↓** öffnet das Menü, **Zurück/Stop** beendet.
-- Player benötigt serverseitiges Transcoding und MSE/H.264/AAC. Standard: 1080p/30; Alternative: 720p/30. Kein Direct Play, Live-TV oder Casting.
+- Die Oberfläche lässt 6 % Rand für TV-Beschnitt. Auf der Startseite beginnt der Fokus bei den Bibliotheken. ↑ führt zur Kopfzeile mit Suche, Server und Abmelden.
+- Unter **Qualität** auf der Detailseite oder im Player-Menü zwischen **Auto · höchste Qualität** (Standard), **1080p**, **720p** und **4K · 2160p** wechseln. Auto bevorzugt 2160p, dann 1080p, dann 720p anhand der MSE-Meldung des Browsers. Bei Decoder-/Pufferfehlern steigt es höchstens zweimal ab; eine feste Auswahl wird nicht automatisch geändert. Bestehende feste Einstellungen bleiben erhalten. Im Menü stehen Auto-Zielstufe und tatsächlich dekodierte Auflösung.
+- Player benötigt serverseitiges Transcoding und MSE/H.264/AAC. Kein Direct Play, Live-TV oder Casting.
 
 Der Login-Token wird nach ausdrücklicher Freigabe **unverschlüsselt in localStorage** gespeichert, nie das Passwort oder Quick-Connect-Geheimnis. Abmelden löscht ihn lokal und versucht den Serverlogout. Nach dem Wechsel von RAM-only 0.3.0 ist eine neue Anmeldung nötig. Persistenz über TV-Update oder Stromverlust ist noch nicht bestätigt.
 

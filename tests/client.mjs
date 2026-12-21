@@ -68,8 +68,22 @@ function find(node,predicate){if(predicate(node))return node;for(const child of 
 let released=[];
 window.URL={createObjectURL(){return 'blob:poster';},revokeObjectURL(url){released.push(url);}};
 const views=reqs.find(item=>item.url==='https://tv-jellyfin.example.test/UserViews?userId=u1');
+const latest=reqs.find(r=>r.url.includes('sortBy=DateCreated'));
+reply(latest,200,{Items:[{Id:'late',Name:'Neu',Type:'Movie',UserData:{Played:true}}]});
+const resumeList=reqs.find(r=>r.url.includes('/UserItems/Resume'));
+reply(resumeList,200,{Items:[{Id:'wide',Name:'Weiter',Type:'Movie',ImageTags:{Primary:'portrait'},
+  BackdropImageTags:['landscape'],RunTimeTicks:1000,UserData:{PlaybackPositionTicks:375}}]});
+const wideReq=reqs.at(-1);
+assert.match(wideReq.url,/\/Items\/wide\/Images\/Backdrop\/0\?/);
+assert.match(wideReq.headers.Authorization,/Token="tv-secret"/);
+reply(wideReq,404,{});
+assert.equal(find(elements.root,n=>n.tagName==='PROGRESS').value,37.5);
+assert.ok(find(elements.root,n=>n.className==='watched'));
 views.status=200;views.responseText='{"Items":[{"Id":"lib1","Name":"Movies","ImageTags":{"Primary":"poster"}}]}';views.onload();
-const poster=find(elements.root,n=>n.tagName==='IMG');
+const poster=find(elements.root,n=>n.className==='card');
+assert.equal(document.activeElement,poster,'focus first library, not the server button');
+assert.deepEqual(elements.root.children[2].children.map(n=>n.children[0].textContent),
+  ['Bibliotheken','Weiterschauen','Zuletzt hinzugefügt'],'response order must not reorder home');
 assert.ok(poster,'catalogue image fixture is rendered');
 const imageReq=reqs.at(-1);
 assert.match(imageReq.url,/\/Items\/lib1\/Images\/Primary\?/);
@@ -77,10 +91,13 @@ assert.match(imageReq.headers.Authorization,/Token="tv-secret"/);
 assert.doesNotMatch(imageReq.url,/api_key|tv-secret/);
 assert.equal(imageReq.responseType,'blob');
 imageReq.response={type:'image/jpeg',size:128};imageReq.status=200;imageReq.onload();
-assert.equal(poster.src,'blob:poster');
+const libraryArt=find(poster,n=>n.className==='art wide');
+assert.match(libraryArt.style.backgroundImage,/blob:poster/);
+assert.equal(libraryArt.style.backgroundSize,'contain','Jellyfin can bake the library name into the image');
+assert.equal(find(poster,n=>n.className==='cardtitle').textContent,'Movies');
 const button=label=>find(elements.root,n=>n.tagName==='BUTTON'&&n.textContent===label);
 const catalog=Array.from({length:24},(_,i)=>({Id:'m'+i,Name:'Film '+i,Type:'Movie'}));
-poster.parentNode.click();
+poster.click();
 assert.deepEqual(released,['blob:poster']);
 const page=reqs.at(-1);
 assert.equal(new URL(page.url).pathname,'/Items');
@@ -100,7 +117,7 @@ assert.ok(button('Vorherige Seite'));
 assert.equal(find(elements.root,n=>n.textContent==='Film 0'),null);
 const invalidImage=reqs.at(-1);
 invalidImage.response={type:'text/html',size:5};invalidImage.status=200;invalidImage.onload();
-assert.ok(!find(elements.root,n=>n.tagName==='IMG')?.src);
+assert.ok(!find(elements.root,n=>n.className==='art').style.backgroundImage);
 document.activeElement.click();
 assert.ok(find(elements.root,n=>n.id==='play'));
 key(27,'Escape');
@@ -166,8 +183,11 @@ assert.ok(play(),'detail offers playback');
 assert.equal(document.activeElement,play());
 assert.match(play().textContent,/Fortsetzen/);
 const quality=()=>find(elements.root,n=>n.id==='quality');
-assert.match(quality().textContent,/1080p/);
+assert.match(quality().textContent,/Auto/);
+quality().click();assert.match(quality().textContent,/1080p/);
 quality().click();assert.match(quality().textContent,/720p/);
+quality().click();assert.match(quality().textContent,/4K.*2160p/);
+quality().click();assert.match(quality().textContent,/Auto/);
 quality().click();assert.match(quality().textContent,/1080p/);
 const create=document.createElement;
 let video, sourceBuffer, media, mediaMime, revoked=0;
@@ -210,6 +230,37 @@ function startVideo(){
   assert.equal(params.get('level'),'40');
   assert.equal(params.get('maxFramerate'),'30');
 }
+quality().click();quality().click();
+key(13,'Enter');
+assert.equal(JSON.parse(reqs.at(-1).data).MaxStreamingBitrate,15128000);
+reply(reqs.at(-1),200,info);
+const uhd = new URL(reqs.at(-1).url).searchParams;
+assert.match(mediaMime,/avc1\.42E033/);
+for (const [k,v] of Object.entries({maxWidth:3840,maxHeight:2160,level:51,maxFramerate:30,videoBitRate:15000000})) {
+  assert.equal(uhd.get(k),String(v),k);
+}
+key(461,'Back');
+quality().click();quality().click();
+assert.match(quality().textContent,/1080p/);
+// Auto always starts with the highest supported level, independent of viewport.
+const allSupported=window.MediaSource.isTypeSupported;
+quality().click();quality().click();quality().click();
+assert.match(quality().textContent,/Auto/);
+for (const [mime,height] of [['42E033',2160],['42E028',1080],['42E01F',720]]) {
+  window.MediaSource.isTypeSupported=type=>type.includes(mime);
+  key(13,'Enter');reply(reqs.at(-1),200,info);
+  assert.equal(new URL(reqs.at(-1).url).searchParams.get('maxHeight'),String(height));
+  key(461,'Back');
+  assert.match(quality().textContent,/Auto/);
+}
+window.MediaSource.isTypeSupported=()=>false;
+const noAutoCodec=reqs.length;
+key(13,'Enter');assert.equal(reqs.length,noAutoCodec);
+assert.match(elements.message.textContent,/MSE/);
+assert.match(quality().textContent,/Auto/);
+window.MediaSource.isTypeSupported=allSupported;
+quality().click();
+assert.match(quality().textContent,/1080p/);
 // Jellyfin 12.4 may leave the protocol enum at its default on local sources.
 key(13,'Enter');
 reply(reqs.at(-1),200,{...info,MediaSources:[{...info.MediaSources[0],TranscodingUrl:'/videos/abc123/stream.mp4'}]});
@@ -300,7 +351,10 @@ startVideo();ready();
 video.currentTime=12;video.timeupdate();
 assert.match(elements.skipSegment.textContent,/Intro/);
 key(38,'ArrowUp');assert.equal(video.currentTime,16);
-menuRow('Qualität');key(39,'ArrowRight');key(27,'Escape');
+menuRow('Qualität');key(37,'ArrowLeft');
+assert.match(document.activeElement.textContent,/Auto/);
+key(37,'ArrowLeft');assert.match(document.activeElement.textContent,/4K.*2160p/);
+key(27,'Escape');
 assert.equal(video.paused,false);assert.equal(find(elements.root,n=>n.tagName==='VIDEO'),video);
 choose('Kapitel');assert.equal(video.currentTime,20);
 video.currentTime=24;menuRow('Kapitel');key(13,'Enter');
@@ -347,8 +401,10 @@ assert.equal(JSON.parse(nextVideo.data).SubtitleStreamIndex,-1);
 assert.equal(JSON.parse(nextVideo.data).AudioStreamIndex,undefined);
 key(461,'Back');assert.equal(document.activeElement,play());
 assert.match(quality().textContent,/720p/);
-// Replay and autoplay must only run on natural completion, never on Back.
 quality().click();
+assert.equal(JSON.parse(fs.get('jellyfin.playback')).height,2160);
+// Replay and autoplay must only run on natural completion, never on Back.
+quality().click();quality().click();
 key(13,'Enter');reply(reqs.at(-1),200,info);
 respondMedia(playlist);media.sourceopen();append();append();video.onplaying();
 video.loadedmetadata();
@@ -366,9 +422,62 @@ assert.equal(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo','only advance on 
 key(461,'Back');assert.equal(document.activeElement,play());
 const pref=JSON.parse(fs.get('jellyfin.playback'));
 assert.deepEqual(pref,{server:base,userId:'demo',height:1080,rate:1.25,zoom:1.25,after:'Nächste Folge'});
+const mediaAPI=window.MediaSource;
 const beforeUnsupported=reqs.length;
+quality().click();quality().click();
+window.MediaSource.isTypeSupported=mime=>!mime.includes('42E033');
+key(13,'Enter');
+assert.match(elements.message.textContent,/4K.*1080p/);
+assert.equal(reqs.length,beforeUnsupported,'unsupported 4K must not open a transcoding session');
+quality().click();quality().click();
 window.MediaSource=undefined;
 key(13,'Enter');
 assert.match(elements.message.textContent,/MSE/);
 assert.equal(reqs.length,beforeUnsupported);
-console.log('Login, remote navigation, catalogue and playback tests passed');
+window.MediaSource=mediaAPI;window.MediaSource.isTypeSupported=allSupported;
+quality().click();quality().click();quality().click(); // 1080p → 720p → 2160p → Auto.
+assert.match(quality().textContent,/Auto/);
+assert.equal(JSON.parse(fs.get('jellyfin.playback')).height,'auto');
+key(13,'Enter');reply(reqs.at(-1),200,info);
+assert.equal(new URL(reqs.at(-1).url).searchParams.get('maxHeight'),'2160');
+function autoReady(){respondMedia(playlist);media.sourceopen();append();append();}
+autoReady();video.currentTime=28;video.onplaying();key(13,'Enter');
+assert.equal(video.paused,true);
+const failed4k=video, releasedBefore=revoked;
+video.error={code:3};video.onerror();
+const lower=reqs.at(-1);
+assert.ok(reqs.some(r=>r.method==='DELETE'&&r.url.includes('/Videos/ActiveEncodings')));
+assert.equal(revoked,releasedBefore+1,'release old buffer before falling back');
+assert.equal(JSON.parse(lower.data).MediaSourceId,'abc123');
+failed4k.onerror();assert.equal(reqs.at(-1),lower,'late error cannot repeat fallback');
+reply(lower,200,info);
+assert.equal(new URL(reqs.at(-1).url).searchParams.get('maxHeight'),'1080');
+autoReady();assert.equal(video.currentTime,28);assert.equal(video.paused,true,'retain pause and position');
+menuRow('Qualität');assert.match(document.activeElement.textContent,/Auto/);
+assert.match(find(elements.root,n=>n.className==='streamInfo').textContent,/Auto → 1080p/);
+key(27,'Escape');
+video.error={code:4};video.onerror();
+reply(reqs.at(-1),200,info);
+assert.equal(new URL(reqs.at(-1).url).searchParams.get('maxHeight'),'720');
+autoReady();
+const lowest=reqs.length;
+video.error={code:3};video.onerror();
+assert.equal(reqs.slice(lowest).filter(r=>r.url.endsWith('/PlaybackInfo')).length,0,'at most two downward restarts');
+assert.match(quality().textContent,/Auto/);
+assert.equal(JSON.parse(fs.get('jellyfin.playback')).height,'auto','do not persist a transient fallback cap');
+// A new playback retries the highest level; authentication and network failures never step down.
+for (const status of [401,403]) {
+  key(13,'Enter');
+  const count=reqs.length;
+  assert.equal(JSON.parse(reqs.at(-1).data).MaxStreamingBitrate,15128000);
+  reply(reqs.at(-1),status,{});
+  assert.equal(reqs.length,count);
+  assert.match(elements.message.textContent,new RegExp('HTTP '+status));
+}
+key(13,'Enter');
+const networkCount=reqs.length;
+reqs.at(-1).onerror();
+assert.equal(reqs.length,networkCount,'network failure in negotiation must not retry POST');
+key(13,'Enter');key(461,'Back');
+assert.equal(document.activeElement,play(),'stop does not restart Auto');
+console.log('Login, remote navigation, catalogue, Auto quality and playback tests passed');

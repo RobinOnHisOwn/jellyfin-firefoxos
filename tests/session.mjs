@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 const app=process.env.JELLYFIN_TEST_APP || new URL('../app/',import.meta.url);
 const source=file=>readFileSync(typeof app==='string'?app+'/'+file:new URL(file,app),'utf8');
-const code=['api.js','client.js'].map(source).join('\n');
+const code=['api.js','controls.js','client.js'].map(source).join('\n');
 const key='jellyfin.config', server='https://tv.example.test/jellyfin', token='synthetic-saved';
 const record={server,token};
 function boot(saved,blocked=false){
@@ -62,8 +62,11 @@ function qualityFor(userId,height){
   return s.find(n=>n.id==='quality').textContent;
 }
 assert.match(qualityFor('u1',720),/720p/);
-assert.match(qualityFor('u1',999),/1080p/);
-assert.match(qualityFor('u2',720),/1080p/);
+assert.match(qualityFor('u1',2160),/4K.*2160p/);
+assert.match(qualityFor('u1','auto'),/Auto/);
+assert.match(qualityFor('u1',1080),/1080p/);
+assert.match(qualityFor('u1',999),/Auto/);
+assert.match(qualityFor('u2',720),/Auto/);
 const first=restored();
 const reopened=boot(first.store);
 assert.equal(reopened.requests[0].url,server+'/Users/Me','a new app context restores the saved login');
