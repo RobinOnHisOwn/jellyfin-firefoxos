@@ -33,6 +33,7 @@ let
     export JELLYFIN_TEST_APP=${app}/app
     node ${./tests/api.mjs}
     node ${./tests/client.mjs}
+    node ${./tests/stall.mjs}
     node ${./tests/session.mjs}
     ffmpeg -v error -xerror -i clip.mp4 -map 0:v -map 0:a -f null -
     touch "$out"
@@ -82,13 +83,9 @@ in {
     path=$(devenv -q build outputs.webide | ${pkgs.jq}/bin/jq -er '."outputs.webide"') || exit 1
     exec "$path/bin/webide" "$@"
   '';
-  scripts.decoder-test.exec = ''
-    export JELLYFIN_TEST_APP=${app}/app
-    exec node ${./tests/playback.mjs}
-  '';
   enterTest = ''
     test -e ${probe}
     test -e ${launcher}
-    echo "Packaged app, decoder fixture and launcher checks passed."
+    echo "Packaged app and launcher checks passed."
   '';
 }

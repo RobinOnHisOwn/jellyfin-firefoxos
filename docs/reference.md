@@ -8,7 +8,7 @@ Mit ←/→ durch die Titel und am Rand zu **Vorherige Seite** bzw. **Nächste S
 
 Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token in der Bild-URL. Fehlt ein Bild oder ist es nicht lesbar, bleibt die Textkarte nutzbar. Es gibt keinen dauerhaften Bibliotheks- oder Bildcache in der App.
 
-## Experimenteller Player (0.6.0)
+## Experimenteller Player (0.6.1)
 
 Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. OK bzw. Play/Pause wechselt zwischen Wiedergabe und Pause, ←/→ springen zehn Sekunden, Zurück oder Stop beendet den Player. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin; die Übernahme der Position durch einen echten Server ist noch nicht geprüft.
 
@@ -29,9 +29,11 @@ Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung,
 
 Bei Netzwerkfehlern, Zeitüberschreitung und HTTP 500/502/503/504 versucht der Player, die HLS-Playlist oder das betroffene Segment nach einer und zwei Sekunden erneut abzurufen. Stopp bricht die Wiederholungen ab. Bei längeren Ausfällen kann die Wiedergabe weiterhin abbrechen.
 
+Ab 0.6.1 überwacht der Player den Zeitfortschritt auch ohne Browser-Fehlerereignis. Steht die Wiedergabe mindestens zwei Messintervalle still und beginnt der nächste geladene Bereich höchstens 250 ms später, springt er 50 ms in diesen Bereich. Höchstens zwei Korrekturen pro Lückenanfang, kein automatisches Springen bei Pause, Suchlauf oder Puffer-Append. Größere Lücken werden nicht übersprungen; bleibt die Uhr etwa 45 Sekunden stehen, endet die Sitzung mit Fehlermeldung. Keine neue Transcoding-Sitzung und keine Qualitätsänderung durch diese Korrektur. Der konkrete 20-ms-Hänger wurde am Panasonic gemessen, die Korrektur ist dort noch nicht abgenommen.
+
 Der Client fordert nur eigene Jellyfin-Pfade mit Authorization-Header an und übernimmt keine URLs mit Zugangsdaten aus der Serverantwort. Siehe [Player-Plan](plans/2026-12-20-player.md).
 
-Optionaler Decodertest: `devenv shell -- decoder-test` mit lokalem Chrome bzw. Chromium mit H.264/AAC-Unterstützung (`CHROME` kann den Browserpfad vorgeben). Der Test prüft die stummgeschaltete Wiedergabe mit synthetischen Video- und Audiospuren in drei Durchläufen (festes 1920×1080, festes 3840×2160 und Auto mit 3840×2160), lokalem Loopback-Server und temporärem Profil. Er prüft echte MSE-Wiedergabe, nicht die Jellyfin-Installation, Tonausgabe oder den Panasonic-Decoder.
+Die automatisierten Prüfungen umfassen Paket/API/Sitzungen, deterministische Player-Regressionen und den isolierten Firefox-45-Smoke. Der mitgelieferte Probeclip wird beim Nix-Check zusätzlich mit FFmpeg dekodiert. Das ersetzt keine echte MSE-Dekodierung oder Langzeitwiedergabe am Panasonic; dafür bleibt die Hardware-Abnahme erforderlich. Ein zusätzlicher Browser auf dem Host wird nicht benötigt.
 
 Die Bedienoberfläche lässt an jeder Bildschirmkante 6 % Platz für TV-Beschnitt. Das Video selbst bleibt bildschirmfüllend. Die Startseite zeigt breite Bibliothekskarten, Wiedergabefortschritt und neue Titel in fester Reihenfolge. Der äußere Fokusrahmen lässt Bilder und mehrzeilige Namen frei. Auf der Detailseite stehen Titel, Metadaten und Aktionen links vor einem abgedunkelten Hintergrund. Schrift, Karten und Abstände passen sich an Breite und Höhe an; auf kleinen Ansichten wird gescrollt statt verkleinert. Fokusziele bleiben mindestens 44 Pixel hoch. Geprüfte Layouts: 640×360, 960×540, 1280×720, 1920×1080, 3840×2160 sowie 1920×585 mit TV-Tastatur.
 
