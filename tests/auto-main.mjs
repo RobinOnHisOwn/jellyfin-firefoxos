@@ -35,9 +35,13 @@ try {
       {env:{...env,...patch},encoding:'utf8'});
   }
   assert.match(run({}).stderr,/fixture-connection-only/, 'valid package reaches only the fake socket');
+  for (const attempt of ['2','3']) {
+    assert.match(run({GITHUB_RUN_ATTEMPT:attempt}).stderr,/fixture-connection-only/,
+      'explicit rerun reaches the fake socket with the same checked ZIP');
+  }
   for(const patch of [
     {TV_SHA256:'0'.repeat(64)}, {TV_VERSION:'9.0.0'}, {GH_TOKEN:''},
-    {GITHUB_RUN_ATTEMPT:'2'}, {GITHUB_REF:'refs/heads/feature'},
+    {GITHUB_RUN_ATTEMPT:'0'}, {GITHUB_REF:'refs/heads/feature'},
     {RUNNER_NAME:'other'}, {RUNNER_ENVIRONMENT:'github-hosted'}
   ]) {
     const result=run(patch);

@@ -1,5 +1,15 @@
 # Automatic main rollout — 2026-12-21
 
+## Correction after PR #2: allow explicit reruns
+
+[Main run 50760679390](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/actions/runs/50760679390), attempt 1, ran deploy on github-runner/compute. Artifact download and digest validation succeeded. At 08:33:42 UTC the script requested TV authorization; at 08:34:12 it failed with `Zeitüberschreitung: TV-Freigabe`, before `link.ready` and before any upload. By attempt 3 the run was green because deploy was skipped, not because installation succeeded.
+
+The first-attempt restriction in both workflow and checkMainPush was wrong. Explicit reruns now pass, with a positive attempt value and all existing current-main, runner, package and device checks intact. No automatic reconnect or installation retry was added. Re-run failed jobs reuses the successful check job's artifact ID/file/digest outputs; re-run all jobs rebuilds first. Same installed version remains a no-op, not an app-start recovery action. Unknown installation results still need status inspection.
+
+Attempt 2/3/12 regressions failed with the old guard and pass with the fix, including stale-head rejection on reruns and fake-socket entry tests using the same ZIP. The build test also forbids first-attempt scheduling gates. No TV access or Actions rerun was performed for this fix. Historical runs keep the workflow at their original SHA: integrate the change and use the new main run, not the old run, to exercise this behavior.
+
+Primary reference: [GitHub reruns](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/re-running-workflows-and-jobs), which documents retained outputs for jobs not rerun and the original SHA/ref.
+
 ## Correction after PR #1: use the existing organization runner
 
 This section supersedes the initial activation requirements below. [PR #1](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/pull/1) merged as a872655. [Main run 50756991328](https://github.com/RobinOnHisOwn/jellyfin-firefoxos/actions/runs/50756991328) passed check and skipped deploy before scheduling. Main was unprotected, no repository variable supplied the group, and a second attempt was also ineligible. A skipped job is not evidence that the runner was unavailable.

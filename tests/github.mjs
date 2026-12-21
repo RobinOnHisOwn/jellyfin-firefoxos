@@ -29,6 +29,14 @@ const env = {
 const main = {protected:false,commit:{sha}};
 checkMainPush({...env,GITHUB_REF_PROTECTED:'false'},()=>main);
 checkMainPush(env,()=>({...main,protected:true}));
+for (const attempt of ['2','3','12']) {
+  checkMainPush({...env,GITHUB_RUN_ATTEMPT:attempt},()=>main);
+  assert.throws(()=>checkMainPush({...env,GITHUB_RUN_ATTEMPT:attempt},
+    ()=>({commit:{sha:'c'.repeat(40)}})), /main/);
+}
+for (const attempt of ['', '0', '-1', '1.5', '2x']) {
+  assert.throws(()=>checkMainPush({...env,GITHUB_RUN_ATTEMPT:attempt},()=>main), /main/);
+}
 for (const key of Object.keys(env)) {
   assert.throws(()=>checkMainPush({...env,[key]:'wrong'},()=>main), /main/);
 }
