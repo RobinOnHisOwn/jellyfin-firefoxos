@@ -16,8 +16,8 @@ export function checkMainPush(env, get = github) {
       env.GITHUB_REPOSITORY !== repo || env.GITHUB_EVENT_NAME !== 'push' ||
       env.GITHUB_WORKFLOW_REF !== repo + '/.github/workflows/tv.yml@refs/heads/main' ||
       env.GITHUB_REF !== 'refs/heads/main' || env.RUNNER_NAME !== 'github-runner' ||
-      env.GITHUB_RUN_ATTEMPT !== '1' || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA)) {
-    throw Error('Nur der erste main-Push-Lauf auf github-runner darf automatisch installieren.');
+      !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT) || !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA)) {
+    throw Error('Nur ein main-Push-Lauf auf github-runner darf automatisch installieren.');
   }
   const main = get('branches/main');
   if (main.commit?.sha !== env.GITHUB_SHA) {

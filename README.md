@@ -60,7 +60,8 @@ Der Deploy nutzt den vorhandenen Organisationsrunner **`github-runner`** auf `co
 
 ### Verhalten und Fehlerfälle
 
-- Nur der **erste Versuch** eines aktuellen `main`-Pushs darf installieren; ein Re-run startet keinen weiteren Deploy. Ältere wartende Jobs werden vor dem Upload bzw. nach dem Upload gegen den aktuellen Branchstand geprüft.
+- **Re-run failed jobs** wiederholt einen fehlgeschlagenen Deploy mit dem bereits geprüften ZIP, ohne den erfolgreichen Build erneut auszuführen. **Re-run all jobs** ist ebenfalls erlaubt. Der Commit muss weiterhin der aktuelle `main`-Stand sein; ältere Läufe werden vor der Verbindung bzw. vor und nach dem Upload abgewiesen.
+- Bei `Zeitüberschreitung: TV-Freigabe` wurde noch kein Paket hochgeladen. TV/Devtools prüfen, dann bewusst wiederholen und die neue eigene Anfrage bestätigen. Nach unbestätigter Installation erst den TV-Status prüfen; keine automatische Wiederholung.
 - Deploys sind serialisiert. Ein neuer Push bricht eine laufende Installation nicht automatisch ab.
 - Die Installation übernimmt das unveränderte ZIP aus demselben erfolgreichen Build-Job. Artifact-ID, Download-Digest, lokale SHA-256 und Manifestversion werden geprüft; kein Neubau auf dem LAN-Runner.
 - Gleiche Version: keine Änderung. Niedrigere Version, falsches Gerät oder fremde App: Abbruch. Vor einem neuen App-Release die Version erhöhen.
@@ -105,7 +106,7 @@ Der Login-Token wird nach ausdrücklicher Freigabe **unverschlüsselt in localSt
 
 | Problem | Nächster Schritt |
 | --- | --- |
-| Deploy übersprungen oder wartet | Bei PR, manuellem Start oder Wiederholung ist „skipped“ beabsichtigt. Bei „queued“ Verfügbarkeit und Labels des Organisationsrunners prüfen. |
+| Deploy übersprungen oder wartet | Bei PR oder manuellem Workflow-Start ist „skipped“ beabsichtigt. Bei einem aktuellen Main-Push darf eine Wiederholung den Deploy nicht überspringen. Bei „queued“ Verfügbarkeit und Labels des Organisationsrunners prüfen. |
 | Build/Download scheitert | Den ersten Nix-/Downloadfehler prüfen; zunächst `./tv check` ohne TV-Verbindung wiederholen. |
 | HTTPS-Anmeldung scheitert | Serveradresse, Zertifikatskette und Uhrzeit prüfen. Gecko 34 vertraut nicht automatisch heutigen Zertifikaten. **TLS nicht abschalten, nicht auf HTTP ausweichen.** |
 | Gespeicherter Login, Server gerade offline | **Erneut versuchen**; Netzwerkfehler erhalten den Token. 401/403 erfordern eine neue Anmeldung. |

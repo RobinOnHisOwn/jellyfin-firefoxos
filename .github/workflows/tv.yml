@@ -89,10 +89,10 @@ jobs:
           {
             echo "## Jellyfin TV $TV_VERSION · $GITHUB_SHA"
             echo "SHA-256: $EXPECTED"
-            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main && "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
               echo "Automatischer LAN-Rollout folgt. Eigene Anfrage am TV bestätigen."
             else
-              echo "Kein automatischer Rollout: nur der erste Lauf eines Pushs auf main installiert."
+              echo "Kein automatischer Rollout: nur Push-Läufe auf main installieren."
             fi
             echo "Manueller Vergleich ohne TV: ./tv verify $GITHUB_RUN_ID"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -102,7 +102,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.repository == 'RobinOnHisOwn/jellyfin-firefoxos' &&
-      github.event.repository.private && github.run_attempt == 1
+      github.event.repository.private
     runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: read
