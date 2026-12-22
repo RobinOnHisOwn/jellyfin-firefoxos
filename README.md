@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand:** Auf dem TV blieb **0.6.3** beim ersten Quellenwechsel um 64 s hängen. Der Player aus **0.6.4** lief im temporären TV-Test über drei automatische Wechsel bis zum geplanten Stopp bei 2:45,36. **Bei jedem Wechsel stockte das Video.** 0.6.4 ist noch nicht installiert. Langzeitwiedergabe und 4K-Ausgabe bleiben ungeprüft. [Diagnose und Testgrenzen](docs/journal/2026-12-21-nonzero-mse-start.md).
+**Stand:** Auf dem Panasonic ist **0.6.4** installiert. Beim temporären Test mit **0.6.6** liefen vier automatische Quellenwechsel durch. Bei 4:07,88 kam die letzte Messung vor einem schwarzen Bildschirm. Beim ersten temporären Test mit **0.6.7** stockten Bild und Ton. Im zweiten Lauf erreichte der Player nach zwölf Quellenwechseln die Zehn-Minuten-Marke. Die Filmzeit blieb vor allem bei den Wechseln zurück. Nahtlose Wiedergabe und native 4K-Ausgabe sind nicht nachgewiesen. [TV-Messungen und Grenzen](docs/journal/2026-12-22-transition-timing.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -110,6 +110,8 @@ Die CLI wartet auf ein Video und liest etwa einmal pro Sekunde dessen Zustand au
 ```
 
 Die Uhrzeit ist UTC. Ab 0.6.4 beziehen sich die Sekundenwerte in `debug stream` auf die aktuelle Medienquelle und beginnen beim Wechsel wieder bei null. Die Anzeige im Player und die Meldungen an Jellyfin verwenden die Filmzeit. Der Puffer zählt nur die direkt abspielbaren Sekunden ab der aktuellen Position. „Bereich“ zeigt das aktuelle oder nächste gepufferte Intervall. Bei einem Hänger Position und Bildzähler vergleichen: `decoded` zählt dekodierte, `dropped` verworfene Bilder (`-` = nicht verfügbar).
+
+Mit App und CLI ab 0.6.5 zeigt die Diagnose zusätzlich den letzten automatischen Quellenwechsel, z. B. `Wechsel 72 s (Stillstand) · davor 2500 ms · danach 400 ms`. Die Grenze ist absolute Filmzeit. `ended` bezeichnet das Endereignis, `Stillstand` den Wechsel nach unveränderter Medienuhr. `davor` misst vom letzten beobachteten Fortschritt bis zum Wechsel, `danach` bis zum ersten Fortschritt der neuen Quelle (`offen` = noch keiner). Die Werte stammen aus der App, nicht aus dem Abfrageintervall der CLI. Pause oder Sprung löscht die Messung. Ohne `performance.now()` bleibt die Zusatzanzeige aus. Das sind **keine** Messungen der sicht- oder hörbaren Unterbrechung.
 
 `ready` und `network` sind die Zustände des HTML-Videoelements, keine Jellyfin-HTTP-Statuscodes. `Fehler=0` bedeutet, dass das Element aktuell keinen Medienfehler meldet. Kurze Ereignisse zwischen zwei Abfragen können fehlen. Die CLI gibt weder Stream-URLs noch Konsoleninhalte aus.
 

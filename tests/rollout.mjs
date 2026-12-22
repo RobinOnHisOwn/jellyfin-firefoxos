@@ -196,6 +196,18 @@ assert.match(output,/Pause.*20\.0 s.*Puffer 0\.0 s.*Fehler=3/);
 assert.match(output,/\d\d:\d\d:\d\dZ .*Bereich 10\.0–15\.0.*decoded=311 dropped=2/);
 assert.match(output,/Bereich 30\.0–50\.0.*decoded=- dropped=-/);
 assert.doesNotMatch(output,/sensitive/);
+const timing = {boundary:72,ended:false,lastMs:72000,switchMs:74500,firstMs:null};
+const handoffs = simulate({videos:[
+  {...video,jellyfinTransition:timing},
+  {...video,jellyfinTransition:{...timing,firstMs:74900}},
+  {...video,jellyfinTransition:{boundary:116,ended:true,lastMs:119500,switchMs:119500,firstMs:119875}}
+]});
+await handoffs.run('debug stream','quit');
+const transitions = handoffs.logs.join('\n');
+assert.match(transitions,/Wechsel 72 s \(Stillstand\) · davor 2500 ms · danach offen/);
+assert.match(transitions,/Wechsel 72 s \(Stillstand\) · davor 2500 ms · danach 400 ms/);
+assert.match(transitions,/Wechsel 116 s \(ended\) · davor 0 ms · danach 375 ms/);
+assert.doesNotMatch(transitions,/sensitive/);
 const quitDebug = simulate({reply:{result:'idle'}});
 await quitDebug.run('debug stream','quit','deploy');
 assert.equal(quitDebug.checks(),0);
