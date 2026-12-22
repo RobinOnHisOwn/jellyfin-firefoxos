@@ -4,14 +4,25 @@ import vm from 'node:vm';
 const app=process.env.JELLYFIN_TEST_APP;
 const source=readFileSync(app?app+'/player.js':new URL('../app/player.js',import.meta.url),'utf8');
 const MiB=1024*1024,limit=32*MiB;
-function fixture({height=2160,size=4*MiB,paused=false}={}){
+// Minimal fMP4 headers; derive the fake decoder ranges from the actual tfdt writes.
+const box=(type,...parts)=>{const a=Buffer.concat(parts),b=Buffer.alloc(8);b.writeUInt32BE(a.length+8);b.write(type,4);return Buffer.concat([b,a]);};
+const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};
+const full=(version,...parts)=>Buffer.concat([Buffer.from([version,0,0,0]),...parts]);
+const trak=(id,scale)=>box('trak',box('tkhd',full(0,u32(0),u32(0),u32(id),u32(0))),box('mdia',box('mdhd',full(0,u32(0),u32(0),u32(scale),u32(0)))));
+const init=box('moov',trak(1,12800),trak(2,48000));
+const fragment=(s,skew=0)=>box('moof',...[[1,12800],[2,48000]].map(([id,scale])=>box('traf',box('tfhd',full(0,u32(id))),box('tfdt',full(1,u32(0),u32(Math.round(s*scale)+(id===2?skew:0)))))));
+
+function fixture({height=2160,size=4*MiB,sizes,paused=false,count=300,corrupt,start=0,lengths=[]}={}){
+  const duration=i=>lengths[i]??4,starts=[0];
+  for(let i=0;i<count;i++)starts.push(starts[i]+duration(i));
+  const writes=[],parts=[],status={parentNode:{style:{}}};
   const requests=[],finished=[],medias=[],revoked=[],active=new Set(),timers=new Map(),rejects=[];
   let ranges=[],timer=0,time=0,autoMetadata=true;
-  const video={readyState:1,get currentTime(){return time;},set currentTime(value){if(this.readyState===0)throw Object.assign(new Error('metadata unavailable'),{name:'InvalidStateError'});time=value;},paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted:true,
+  const video={readyState:1,get currentTime(){return time;},set currentTime(value){if(this.readyState===0)throw Object.assign(new Error('metadata unavailable'),{name:'InvalidStateError'});writes.push(value);time=value;},paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted:true,
     get buffered(){return {length:ranges.length,start:i=>ranges[i][0],end:i=>ranges[i][1]};},
     play(){this.paused=false;this.onplaying();return {catch(fn){rejects.push(fn);}};},
     pause(){this.paused=true;this.onpause?.();},removeAttribute(){delete this.src;},
-    load(){time=0;this.readyState=0;ranges=[];this.playbackRate=this.defaultPlaybackRate;this.ontimeupdate?.();}
+    load(){time=0;this.ended=false;this.readyState=0;ranges=[];this.playbackRate=this.defaultPlaybackRate;this.ontimeupdate?.();}
   };
   const root={setTimeout(fn,ms){timers.set(++timer,{fn,ms});return timer;},clearTimeout(i){timers.delete(i);},
     URL:{createObjectURL(){const url='blob:'+medias.length;active.add(url);assert.equal(active.size,1,'release old URL before attaching a new source');return url;},revokeObjectURL(url){active.delete(url);revoked.push(url);}},
@@ -22,22 +33,40 @@ function fixture({height=2160,size=4*MiB,paused=false}={}){
       addSourceBuffer(){
         return this.buffer={bytes:0,removals:[],updating:false,
           addEventListener(name,fn){this[name]=fn;},
-          appendBuffer(data){this.bytes+=data.byteLength;this.updating=true;if(data.segment>=0){const from=data.segment*4,to=from+4;ranges=ranges.length?[[Math.min(ranges[0][0],from),to]]:[[from,to]];}},
+          appendBuffer(data){
+            this.bytes+=data.byteLength;this.updating=true;
+            if(data.segment<0)return;
+            const view=new DataView(data);
+            const from=view.getUint32(48)/12800;
+            assert.equal(view.getUint32(92),from*48000+512,'preserve AAC skew');
+            parts.push([data.segment,from]);
+            ranges=ranges.length?[[Math.min(ranges[0][0],from),from+duration(data.segment)]]:[[from,from+duration(data.segment)]];
+          },
           // Model the measured Panasonic range loss, not a normative MSE implementation.
           remove(a,b){this.removals.push([a,b]);ranges=[];this.updating=true;}
         };
       }
-      endOfStream(){this.readyState='ended';}
+      endOfStream(){this.readyState='ended';this.duration=video.duration=ranges.at(-1)[1];}
     }};
   const client={user:{Id:'user'},deviceId:'device',request(method,path,params,body,cb){
     const r={method,path,params:{...params},body,cb,done:false,abort(){this.aborted=true;this.cb({message:'aborted'});}};requests.push(r);return r;
   }};
   vm.runInNewContext(source,{window:root,Date:{now:()=>20000},isFinite});
-  const player=root.JellyfinPlayer(client,{Id:'abc'},0,video,{parentNode:{style:{}}},(...args)=>finished.push(args),{height,paused,audio:2,subtitle:3,sourceId:'src'});
+  const player=root.JellyfinPlayer(client,{Id:'abc'},start,video,status,(...args)=>finished.push(args),{height,paused,audio:2,subtitle:3,sourceId:'src'});
   player.open();requests.at(-1).done=true;requests.at(-1).cb(null,{PlaySessionId:'session',MediaSources:[{Id:'src',SupportsTranscoding:true,TranscodingSubProtocol:'hls',MediaStreams:[{Type:'Audio',Index:2},{Type:'Subtitle',Index:3}]}]});
-  requests.at(-1).done=true;requests.at(-1).cb(null,['#EXTM3U','#EXT-X-MAP:URI="hls1/main/-1.mp4"',...Array.from({length:300},(_,i)=>`#EXTINF:4,\nhls1/main/${i}.mp4`),'#EXT-X-ENDLIST'].join('\n'));
+  requests.at(-1).done=true;requests.at(-1).cb(null,['#EXTM3U','#EXT-X-MAP:URI="hls1/main/-1.mp4"',...Array.from({length:count},(_,i)=>`#EXTINF:${duration(i)},\nhls1/main/${i}.mp4`),'#EXT-X-ENDLIST'].join('\n'));
   function pending(){return requests.find(r=>r.method==='GET'&&!r.done&&!r.aborted);}
-  function respond(bytes){const r=pending();assert.ok(r,'pending media request');r.done=true;const part=Number(/(-?\d+)\.mp4$/.exec(r.path)[1]);const data=new ArrayBuffer(bytes??(part<0?1024:size));data.segment=part;r.cb(null,data);}
+  function respond(lengthOverride){
+    const r=pending();assert.ok(r,'pending media request');r.done=true;
+    const part=Number(/(-?\d+)\.mp4$/.exec(r.path)[1]);
+    const length=lengthOverride??(sizes?sizes[part+1]:part<0?1024:size);
+    assert.ok(Number.isInteger(length),'missing size for segment '+part);
+    const data=new ArrayBuffer(length);data.segment=part;
+    const header=part<0?init:fragment(starts[part],512), bytes=Buffer.from(data);
+    header.copy(bytes);bytes.writeUInt32BE(length-header.length,header.length);bytes.write('free',header.length+4);
+    corrupt?.(bytes,part,medias.length);
+    r.cb(null,data);
+  }
   function metadata(){video.readyState=1;video.onloadedmetadata?.();}
   function settle(){for(let i=0;i<100;i++){
     const media=medias.at(-1);if(finished.length)return;
@@ -46,8 +75,13 @@ function fixture({height=2160,size=4*MiB,paused=false}={}){
     if(media.buffer?.updating){media.buffer.updating=false;media.buffer.updateend();continue;}
     if(pending()){respond();continue;}return;
   }throw Error('pump did not settle');}
-  function advance(time){video.currentTime=time;video.ontimeupdate();settle();}
-  return {root,video,player,requests,finished,medias,revoked,active,timers,rejects,pending,respond,settle,advance,metadata,delayMetadata(){autoMetadata=false;}};
+  function advance(local){time=local;video.ontimeupdate();settle();}
+  function poll(){
+    const [id,t]=[...timers].find(([,t])=>t.fn.name==='checkProgress');
+    timers.delete(id);t.fn();
+  }
+  function ended(){time=video.duration;video.ended=true;video.paused=true;video.onended();}
+  return {root,video,player,writes,parts,status,poll,ended,requests,finished,medias,revoked,active,timers,rejects,pending,respond,settle,advance,metadata,delayMetadata(){autoMetadata=false;}};
 }
 const failures=[];
 function test(name,run){try{run();console.log('PASS '+name);}catch(e){failures.push(e);console.error('FAIL '+name+': '+e.message);}}
@@ -56,9 +90,59 @@ test('measured cleanup trigger never deletes unplayed Panasonic data',()=>{
   assert.equal(f.medias[0].buffer.removals.length,0,'no partial SourceBuffer.remove');
   assert.equal(f.video.buffered.start(0),0);f.advance(21.040022);assert.equal(f.finished.length,0);f.player.stop();
 });
+test('film replay: segment 18 crosses the 32 MiB ceiling at the first pump past 64 s',()=>{
+  // Same input and Jellyfin encoder settings, re-encoded, not a capture of the original bytes.
+  // Init, segments 0–17. See docs/journal/2026-12-21-nonzero-mse-start.md.
+  const prefix=[1363,482932,2362117,2226849,2174855,1543251,1334643,1327971,1249717,1188167,
+    1814695,2556423,2510307,2332465,3240940,2025843,1558578,1687708,1660553];
+  const remaining=limit-prefix.reduce((sum,n)=>sum+n,0);
+  assert.equal(remaining,275055);
+  for(const size18 of [1635947,remaining,remaining+1]){
+    const f=fixture({sizes:[...prefix,size18,79960,1562251]});
+    f.settle();
+    for(let t=4;t<64;t+=4)f.advance(t+0.2);
+    f.advance(63.1);f.advance(64);
+    assert.equal(f.medias.length,1);
+    assert.equal(f.medias[0].buffer.bytes,33279377);
+    assert.equal(f.video.buffered.end(0),72);
+    const before=f.requests.length;
+    f.advance(64.2);
+    const parts=f.requests.slice(before).filter(r=>r.path.endsWith('.mp4')).map(r=>r.path.split('/').pop());
+    assert.equal(parts[0],'18.mp4');
+    assert.equal(f.medias[0].buffer.bytes,size18===remaining?limit:33279377);
+    assert.equal(f.finished.length,0);
+    assert.equal(f.video.currentTime,64.2);
+    assert.equal(f.medias.length,1,'never detach early');
+    if(size18===remaining){
+      assert.equal(f.video.buffered.end(0),76);
+      assert.equal(f.medias[0].readyState,'open');
+    }else{
+      assert.equal(f.video.buffered.end(0),72);
+      assert.equal(f.medias[0].readyState,'ended');
+      const edge=size18===remaining+1?71.920022:71.840022;
+      f.advance(edge);f.poll();f.poll();assert.equal(f.medias.length,1);
+      f.poll();f.settle();assert.equal(f.medias.length,2);
+      assert.deepEqual(f.writes,[0],'no native seek on replacement');
+      assert.deepEqual(f.parts.slice(-2),[[18,0],[19,4]]);
+      assert.equal(f.player.position(),72);
+      assert.equal(f.player.duration(),1200);
+      assert.equal(f.finished.length,0);
+    }
+    f.player.stop();
+  }
+});
 for(const height of [2160,1080])test(`long ${height}p playback rotates bounded sources without another server session`,()=>{
   const f=fixture({height});f.settle();
-  for(let t=4;t<300;t+=4){f.advance(t+0.2);assert.equal(f.video.currentTime,t+0.2,'restore exact current position');}
+  for(let t=4,base=0;t<300;t+=4){
+    if(f.medias.at(-1).readyState==='ended' && t-base>=f.video.duration){
+      base+=f.video.duration;f.ended();f.settle();
+    }
+    f.advance(t-base+0.2);assert.equal(f.player.position(),t+0.2);
+  }
+  assert.deepEqual(f.parts.map(([part])=>part),f.parts.map((_,i)=>i),'every fragment appended once');
+  assert.deepEqual(f.writes,[0]);
+  assert.equal(f.player.duration(),1200);
+  assert.match(f.status.textContent,/0:04:56 \/ 0:20:00/);
   assert.ok(f.medias.length>3,'recycle rather than accumulate unbounded media');
   assert.ok(f.medias.every(m=>m.buffer.bytes<=limit),'32 MiB append ceiling per MediaSource');
   assert.equal(f.finished.length,0);assert.equal(f.requests.filter(r=>r.path.includes('PlaybackInfo')).length,1);
@@ -70,9 +154,85 @@ for(const height of [2160,1080])test(`long ${height}p playback rotates bounded s
   assert.ok(f.requests.filter(r=>r.path.startsWith('/Sessions/Playing')).every(r=>!r.body.IsPaused),'a rolling reset is not an owner pause');
   f.player.stop();assert.equal(f.revoked.length,f.medias.length);assert.equal(f.active.size,0);assert.equal(f.timers.size,0);assert.equal(f.finished.length,1);
 });
-function rotate(f){f.settle();for(let t=4;t<100&&f.medias.length===1;t+=4)f.advance(t+0.2);assert.equal(f.medias.length,2,'reach first reset');}
+function drain(f){
+  f.settle();
+  for(let t=4;t<28 && f.medias[0].readyState==='open';t+=4)f.advance(t+0.2);
+  assert.equal(f.medias[0].readyState,'ended');assert.equal(f.medias.length,1);
+}
+function rotate(f,paused=false){
+  drain(f);
+  if(paused){f.video.pause();f.player.seek(34);}
+  else f.ended();
+}
+test('no automatic switch on pause, seek, moving clock, or an earlier stall',()=>{
+  const f=fixture();drain(f);
+  for(const time of [26,27.7]){f.advance(time);f.poll();f.poll();f.poll();}
+  f.video.pause();f.advance(27.84);f.poll();f.poll();f.poll();
+  f.video.play();f.video.seeking=true;f.poll();f.poll();f.poll();f.video.seeking=false;
+  for(const time of [27.85,27.9,27.95]){f.advance(time);f.poll();}
+  assert.equal(f.medias.length,1);f.player.stop();
+});
+test('absolute progress, relative keys and backwards seek across a source boundary',()=>{
+  const f=fixture();rotate(f);f.settle();f.advance(4.2);f.video.pause();
+  assert.equal(f.requests.at(-1).body.PositionTicks,322000000);
+  f.player.seek(30);assert.equal(f.video.currentTime,2);
+  f.player.key(37,'ArrowLeft');f.settle();
+  assert.equal(f.player.position(),20);assert.equal(f.video.paused,true);
+  f.player.stop();assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,200000000);
+});
+test('resume with fractional durations, including a final fragment shorter than the seek clamp',()=>{
+  const f=fixture({start:4.5,count:9,lengths:[3.75,4.125,4,4,4,4,4,4,0.08]});
+  f.settle();for(const t of [9,13,17,21,25])f.advance(t);
+  assert.equal(f.medias[0].readyState,'ended');f.ended();f.settle();
+  assert.deepEqual(f.parts.at(-1),[8,0]);assert.deepEqual(f.writes,[4.5]);
+  assert.equal(f.player.position(),31.875);f.ended();assert.equal(f.finished[0][1],true);
+});
+test('a late ended notification cannot finish the replacement',()=>{
+  const f=fixture();rotate(f);f.settle();f.video.onended();
+  assert.equal(f.finished.length,0);f.player.stop();
+});
+test('require a stationary clock near both the playlist boundary and the actual end',()=>{
+  const f=fixture();drain(f);f.advance(27.8);
+  f.video.duration=28.2;f.poll();f.poll();f.poll();assert.equal(f.medias.length,1);
+  f.video.duration=28;f.video.error={code:3};f.poll();assert.equal(f.medias.length,1);
+  f.video.error=null;f.medias[0].readyState='open';f.poll();assert.equal(f.medias.length,1);
+  f.player.stop();assert.equal(f.requests.filter(r=>r.path.endsWith('/Stopped')).length,1);
+});
+test('only final EOF completes the title',()=>{
+  const f=fixture({count:9});rotate(f);f.settle();f.advance(6);
+  assert.equal(f.finished.length,0);f.ended();
+  assert.equal(f.finished.length,1);assert.equal(f.finished[0][1],true);
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,360000000);
+});
+for(const fault of ['size','track','underflow','sidx'])test('reject invalid replacement MP4: '+fault,()=>{
+  const f=fixture({corrupt(b,part,n){
+    if(n!==2)return;
+    if(fault==='size'&&part===-1)b.writeUInt32BE(0,0);
+    if(part!==7)return;
+    if(fault==='track')b.writeUInt32BE(99,28);
+    if(fault==='underflow')b.writeUInt32BE(0,92);
+    if(fault==='sidx')b.write('sidx',100);
+  }});
+  rotate(f);f.settle();assert.match(f.finished[0]?.[0]||'',/Zeitachse/);
+  assert.equal(f.active.size,0);assert.equal(f.parts.length,7);
+});
+test('a late invalid audio timestamp leaves the earlier video timestamp untouched',()=>{
+  let original;
+  const f=fixture({corrupt(b,part,n){
+    if(n===2&&part===7){original=b;b.writeUInt32BE(0,92);}
+  }});
+  rotate(f);f.settle();assert.match(f.finished[0][0],/Zeitachse/);
+  assert.equal(original.readUInt32BE(48),28*12800);
+});
+test('a seek supersedes a pending download on a replacement source',()=>{
+  const f=fixture();rotate(f);f.settle();
+  f.video.currentTime=1;f.video.ontimeupdate();assert.ok(f.pending());
+  f.player.seek(61);f.settle();assert.equal(f.player.position(),61);
+  assert.equal(f.video.currentTime,1);assert.equal(f.parts.some(([part])=>part===9),false);
+  assert.equal(f.medias.length,3);f.player.stop();
+});
 test('paused reset preserves pause, position and ignores stale decoder events',()=>{
-  const f=fixture();f.settle();f.video.pause();rotate(f);const time=f.video.currentTime;
+  const f=fixture();rotate(f,true);f.settle();const time=f.video.currentTime;
   assert.equal(f.video.paused,true);assert.ok(time>0);const count=f.requests.length;
   f.medias[0].sourceopen();f.medias[0].buffer.updateend();f.medias[0].buffer.error();
   for(const reject of f.rejects)reject();
@@ -80,13 +240,11 @@ test('paused reset preserves pause, position and ignores stale decoder events',(
   assert.equal(f.video.currentTime,time);f.player.stop();
 });
 test('late play promise rejection from a detached source is ignored',()=>{
-  const f=fixture();f.settle();const oldReject=f.rejects[0];
-  for(let t=4;t<100&&f.medias.length===1;t+=4){f.video.currentTime=t+0.2;f.video.ontimeupdate();while(f.pending()){f.respond();if(f.medias.length>1)break;const b=f.medias.at(-1).buffer;if(b.updating){b.updating=false;b.updateend();}}}
+  const f=fixture();f.settle();const oldReject=f.rejects[0];rotate(f);
   assert.equal(f.medias.length,2);oldReject();assert.equal(f.finished.length,0);f.settle();f.player.stop();
 });
 test('stop while reset is attaching reports saved position and cleans once',()=>{
-  const f=fixture();f.settle();let saved;
-  for(let t=4;t<100&&f.medias.length===1;t+=4){saved=t+0.2;f.video.currentTime=saved;f.video.ontimeupdate();while(f.pending()){f.respond();if(f.medias.length>1)break;const b=f.medias.at(-1).buffer;if(b.updating){b.updating=false;b.updateend();}}}
+  const f=fixture();rotate(f);const saved=28;
   assert.equal(f.medias.length,2);assert.equal(f.player.ready(),false);f.player.stop();f.player.stop();
   const stopped=f.requests.filter(r=>r.path==='/Sessions/Playing/Stopped');assert.equal(stopped.length,1);assert.equal(stopped[0].body.PositionTicks,Math.round(saved*10000000));
   assert.equal(f.active.size,0);assert.equal(f.timers.size,0);f.medias[1].sourceopen();assert.equal(f.finished.length,1);
@@ -101,20 +259,19 @@ test('oversize transfer is aborted during download',()=>{
 });
 test('failed MediaSource recreation still stops the original encoding session',()=>{
   const f=fixture();f.settle();f.root.MediaSource=class {constructor(){throw Error('allocation failed');}};
-  for(let t=4;t<100&&!f.finished.length;t+=4)f.advance(t+0.2);
+  rotate(f);f.settle();
   assert.match(f.finished[0]?.[0]||'',/MediaSource/);assert.equal(f.requests.filter(r=>r.method==='DELETE').length,1);
   assert.equal(f.active.size,0);assert.equal(f.timers.size,0);
 });
 for(const paused of [false,true])test(`Auto fallback during reset retains owner pause=${paused}`,()=>{
   const f=fixture({height:'auto'});f.settle();if(paused)f.video.pause();
   const Original=f.root.MediaSource;f.root.MediaSource=class extends Original {addSourceBuffer(){throw Error('buffer allocation failed');}};
-  for(let t=4;t<100&&!f.finished.length;t+=4)f.advance(t+0.2);
+  rotate(f,paused);f.settle();
   assert.equal(f.finished[0]?.[2]?.height,1080);assert.equal(f.finished[0][2].paused,paused);
   assert.equal(f.active.size,0);assert.equal(f.timers.size,0);
 });
 for(const paused of [false,true])test(`unopened reset source has a watchdog with owner pause=${paused}`,()=>{
-  const f=fixture();f.settle();if(paused)f.video.pause();
-  for(let t=4;t<100&&f.medias.length===1;t+=4){f.video.currentTime=t+0.2;f.video.ontimeupdate();while(f.pending()){f.respond();if(f.medias.length>1)break;const b=f.medias.at(-1).buffer;if(b.updating){b.updating=false;b.updateend();}}}
+  const f=fixture();rotate(f,paused);
   assert.equal(f.medias.length,2);assert.equal(f.player.ready(),false);
   const watchdog=[...f.timers.values()].find(t=>t.ms===45000);assert.ok(watchdog,'watchdog must cover attachment, including the temporary detach pause');
   watchdog.fn();assert.match(f.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/);assert.equal(f.active.size,0);assert.equal(f.timers.size,0);
@@ -122,17 +279,16 @@ for(const paused of [false,true])test(`unopened reset source has a watchdog with
 test('no-progress budget exhaustion fails once rather than looping sources',()=>{
   const f=fixture({size:17*MiB});f.settle();assert.match(f.finished[0]?.[0]||'',/Pufferlimit/);assert.equal(f.medias.length,1);
 });
-function waitForResetMetadata(f){
-  f.settle();f.delayMetadata();let saved;
-  for(let t=4;t<100&&f.medias.length===1;t+=4){saved=t+0.2;f.advance(saved);}
-  assert.equal(f.medias.length,2);return saved;
+function waitForResetMetadata(f,paused=false){
+  f.delayMetadata();rotate(f,paused);f.settle();
+  assert.equal(f.medias.length,2);return paused?34:28;
 }
 for(const paused of [false,true])test(`late metadata after cached-fragment updateend preserves pause=${paused}`,()=>{
-  const f=fixture();f.settle();if(paused)f.video.pause();const saved=waitForResetMetadata(f);
+  const f=fixture();f.settle();const saved=waitForResetMetadata(f,paused);
   assert.equal(f.finished.length,0,'do not set currentTime while HAVE_NOTHING');assert.equal(f.video.readyState,0);assert.equal(f.player.ready(),false);
   assert.equal(f.pending(),undefined,'wait rather than appending the entire remaining movie');
-  f.metadata();f.settle();assert.equal(f.player.ready(),true);assert.equal(f.video.currentTime,saved);assert.equal(f.video.paused,paused);
-  f.video.currentTime=saved+1;f.metadata();assert.equal(f.video.currentTime,saved+1,'duplicate metadata event must not seek again');f.player.stop();
+  f.metadata();f.settle();assert.equal(f.player.ready(),true);assert.equal(f.player.position(),saved);assert.equal(f.video.paused,paused);
+  f.video.currentTime+=1;f.metadata();assert.equal(f.player.position(),saved+1,'duplicate metadata event must not seek again');f.player.stop();
 });
 test('stop while metadata is pending preserves position and ignores later metadata',()=>{
   const f=fixture();const saved=waitForResetMetadata(f);assert.equal(f.finished.length,0);

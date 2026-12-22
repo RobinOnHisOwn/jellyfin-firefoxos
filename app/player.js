@@ -40,6 +40,74 @@
     }
     return segments.length && !duration ? { segments: segments, duration: total / ticks } : null;
   }
+  // Jellyfin fMP4: ordinary box sizes, one moof, no sidx. Validate both
+  // tracks before touching tfdt; preserve payload, sample duration and A/V skew.
+  function boxes(view, from, end) {
+    var list = [];
+    while (from < end) {
+      if (end - from < 8 || list.length >= 1024) throw Error('box count');
+      var size = view.getUint32(from), type = '';
+      if (size < 8 || size > end - from) throw Error('box size');
+      for (var j = 4; j < 8; j++) type += String.fromCharCode(view.getUint8(from + j));
+      list.push({ type: type, at: from + 8, end: from + size });
+      from += size;
+    }
+    return list;
+  }
+  function one(list, type) {
+    var matches = list.filter(function (b) { return b.type === type; });
+    if (matches.length !== 1) throw Error(type);
+    return matches[0];
+  }
+  function field(view, box, offset) {
+    if (box.at + offset + 4 > box.end) throw Error(box.type);
+    return view.getUint32(box.at + offset);
+  }
+  function version(view, box) {
+    var v = field(view, box, 0) >>> 24;
+    if (v > 1) throw Error(box.type);
+    return v;
+  }
+  function trackScales(bytes) {
+    var view = new DataView(bytes), moov = one(boxes(view, 0, view.byteLength), 'moov');
+    var scales = {};
+    boxes(view, moov.at, moov.end).forEach(function (track) {
+      if (track.type !== 'trak') return;
+      var children = boxes(view, track.at, track.end);
+      var tkhd = one(children, 'tkhd'), mdia = one(children, 'mdia');
+      var mdhd = one(boxes(view, mdia.at, mdia.end), 'mdhd');
+      var trackId = field(view, tkhd, version(view, tkhd) ? 20 : 12);
+      var scale = field(view, mdhd, version(view, mdhd) ? 20 : 12);
+      if (!trackId || !scale || scales[trackId]) throw Error('track');
+      scales[trackId] = scale;
+    });
+    if (!Object.keys(scales).length || Object.keys(scales).length > 2) throw Error('tracks');
+    return scales;
+  }
+  function rebase(bytes, scales, origin) {
+    var view = new DataView(bytes), top = boxes(view, 0, view.byteLength);
+    if (top.some(function (box) { return box.type === 'sidx'; })) throw Error('sidx');
+    var moof = one(top, 'moof'), writes = [], seen = {}, word = 4294967296;
+    boxes(view, moof.at, moof.end).forEach(function (track) {
+      if (track.type !== 'traf') return;
+      var children = boxes(view, track.at, track.end);
+      var trackId = field(view, one(children, 'tfhd'), 4), scale = scales[trackId];
+      if (!scale || seen[trackId]) throw Error('track');
+      seen[trackId] = true;
+      var tfdt = one(children, 'tfdt'), wide = version(view, tfdt);
+      var value = field(view, tfdt, 4);
+      if (wide) value = value * word + field(view, tfdt, 8);
+      var delta = Math.round(origin * scale);
+      if (value > 9007199254740991 || value < delta) throw Error('timestamp');
+      writes.push({ at: tfdt.at + 4, wide: wide, value: value - delta });
+    });
+    if (writes.length !== Object.keys(scales).length) throw Error('tracks');
+    writes.forEach(function (write) {
+      if (write.wide) view.setUint32(write.at, Math.floor(write.value / word));
+      view.setUint32(write.at + 4 * write.wide, write.value % word);
+    });
+  }
+
   function clock(seconds) {
     function two(n) { return n < 10 ? '0' + n : String(n); }
     return Math.floor(seconds / 3600) + ':' + two(Math.floor(seconds / 60) % 60) + ':' + two(Math.floor(seconds) % 60);
@@ -74,8 +142,11 @@
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
     var state = '', progressTimer, observed = null, stalled = 0, lastGap = null, gapAttempts = 0;
-    var appended = 0, epochStart = start, pendingStart = false;
-    function position() { return seekTo !== null ? seekTo : target !== null ? target : video.currentTime; }
+    var appended = 0, pendingStart = false;
+    // Only the media element and buffered ranges use source-local seconds.
+    var origin = 0, scales, draining = false;
+    function position() { return seekTo !== null ? seekTo : target !== null ? target : origin + video.currentTime; }
+    function duration() { return playlist ? playlist.duration : 0; }
     function detach() {
       buffer = null; media = null;
       video.pause();
@@ -83,7 +154,10 @@
       if (url) { root.URL.revokeObjectURL(url); url = null; }
     }
     function rebuild(seconds, paused) {
-      start = target = epochStart = seconds;
+      jump(seconds);
+      origin = playlist.segments[next].start / ticks;
+      start = target;
+      draining = false;
       keepPaused = paused;
       initialized = busy = pendingStart = false; next = -1;
       root.clearTimeout(progressTimer); progressTimer = null;
@@ -94,16 +168,29 @@
       video.playbackRate = rate;
       waiting(); createMedia();
     }
+    function continueStream() {
+      var boundary = playlist.segments[next].start / ticks;
+      var ranges = video.buffered;
+      // This TV sometimes stops just short of the end without firing ended.
+      if (media.readyState !== 'ended' || video.error || video.seeking || ranges.length !== 1 ||
+          !isFinite(video.duration) || Math.abs(video.duration - ranges.end(0)) > 0.05 ||
+          Math.abs(origin + video.duration - boundary) > 0.25 ||
+          !isFinite(video.currentTime) || Math.abs(video.currentTime - video.duration) > 0.25 ||
+          Math.abs(position() - boundary) > 0.25) return false;
+      rebuild(boundary, false);
+      return true;
+    }
     function checkProgress() {
       if (closed) return;
       progressTimer = root.setTimeout(checkProgress, 1000);
       var time = video.currentTime;
-      if (!ready() || video.paused || video.seeking || video.ended || video.playbackRate === 0 || time !== observed) {
+      if (!ready() || video.paused || video.seeking || video.ended || video.playbackRate <= 0 || time !== observed) {
         observed = time; stalled = 0; return;
       }
       if (++stalled >= 45) { stop('Kein Wiedergabefortschritt.'); return; }
       if (stalled < 2 || busy || buffer.updating) return;
       try {
+        if (draining && continueStream()) return;
         for (var i = 0; i < video.buffered.length; i++) {
           var begin = video.buffered.start(i), end = video.buffered.end(i);
           if (begin <= time && time < end) return;
@@ -120,7 +207,7 @@
       } catch (e) { stop('Videoposition nicht verfügbar.'); }
     }
     function timeLabel() {
-      status.textContent = state + (playlist ? ' · ' + clock(target === null ? video.currentTime : target) + ' / ' + clock(playlist.duration) : '');
+      status.textContent = state + (playlist ? ' · ' + clock(position()) + ' / ' + clock(playlist.duration) : '');
     }
     function show(message) {
       state = message;
@@ -206,10 +293,14 @@
         if (!closed && event.loaded > bufferLimit) stop('Videosegment überschreitet Pufferlimit.');
       };
     }
+    function seekTarget(seconds) {
+      return Math.max(0, Math.min(playlist.duration - 0.1, seconds));
+    }
     function jump(seconds) {
-      target = Math.max(0, Math.min(playlist.duration - 0.1, seconds));
+      // Automatic boundaries must stay exact, even for a very short last fragment.
+      target = seconds;
       next = 0;
-      while (next + 1 < playlist.segments.length && playlist.segments[next + 1].start <= target * ticks) next++;
+      while (next + 1 < playlist.segments.length && playlist.segments[next + 1].start <= Math.round(target * ticks)) next++;
     }
     function pump() {
       if (closed || busy || pendingStart || !buffer || buffer.updating || media.readyState === 'closed') return;
@@ -217,16 +308,18 @@
       try {
         // remove() reopens an ended MediaSource. Wait for updateend before appending.
         if (seekTo !== null) {
-          jump(seekTo);
+          var requested = seekTo;
           seekTo = null;
+          if (origin || draining) { rebuild(requested, keepPaused); return; }
+          jump(requested);
           buffer.remove(0, media.duration);
           return;
         }
-        if (media.readyState !== 'open') return;
+        if (draining || media.readyState !== 'open') return;
         if (next === playlist.segments.length) { media.endOfStream(); return; }
         if (initialized && target === null) {
           // Keep fewer high-bitrate 4K fragments in the TV's MSE buffer.
-          if (playlist.segments[next].start / ticks >= time + (uhd ? 8 : 20)) return;
+          if (playlist.segments[next].start / ticks >= origin + time + (uhd ? 8 : 20)) return;
           for (var i = 0; i < ranges.length; i++) {
             if (ranges.start(i) <= time && ranges.end(i) >= time + 16) return;
           }
@@ -238,13 +331,23 @@
         request(base + 'hls1/main/' + next + '.mp4', 'arraybuffer', null, function (bytes) {
           if (!bytes || !bytes.byteLength) { stop('Leeres Videosegment.'); return; }
           if (bytes.byteLength > bufferLimit) { stop('Videosegment überschreitet Pufferlimit.'); return; }
+          if (seekTo !== null) { busy = false; pump(); return; }
           if (appended + bytes.byteLength > bufferLimit) {
-            var time = video.currentTime;
-            if (target !== null || !isFinite(time) || Math.abs(time - epochStart) < 1) {
+            var time = position();
+            if (target !== null || !isFinite(time) || Math.abs(time - start) < 1) {
               stop('Pufferlimit ohne Wiedergabefortschritt erreicht.'); return;
             }
-            // Partial remove() discards unplayed data on the Panasonic; retire the whole source instead.
-            rebuild(time, video.paused); return;
+            // Finish the already buffered data. Leave next at the first unappended fragment.
+            busy = false; draining = true;
+            try { media.endOfStream(); }
+            catch (e) { stop('Videopuffer konnte nicht abgeschlossen werden.'); }
+            return;
+          }
+          if (origin) {
+            try {
+              if (next === -1) scales = trackScales(bytes);
+              else rebase(bytes, scales, origin);
+            } catch (e) { stop('Nicht unterstützte fMP4-Zeitachse.'); return; }
           }
           try { buffer.appendBuffer(bytes); appended += bytes.byteLength; }
           catch (e) { stop('Videopuffer konnte nicht gefüllt werden.', false, true); }
@@ -258,8 +361,8 @@
       try {
         if (!initialized) {
           initialized = true;
-          media.duration = playlist.duration;
-          jump(start >= playlist.duration ? 0 : start);
+          media.duration = playlist.duration - origin;
+          jump(start);
         } else {
           next++;
           if (target !== null) {
@@ -275,7 +378,10 @@
       if (closed || !pendingStart || video.readyState === 0) return;
       try {
         var rangeStart = video.buffered.length ? video.buffered.start(0) : 0;
-        video.currentTime = Math.max(target, rangeStart);
+        // Seeking into the replacement can freeze Gecko 34 even after metadata.
+        if (origin && target === origin) {
+          if (rangeStart > 0.05 || video.currentTime > 0.05) { stop('Ungültiger Start der Zeitachse.'); return; }
+        } else video.currentTime = Math.max(target - origin, rangeStart);
         target = null; pendingStart = false;
         if (!progressTimer) progressTimer = root.setTimeout(checkProgress, 1000);
         if (!keepPaused) play();
@@ -287,6 +393,7 @@
     function attach(body) {
       playlist = parsePlaylist(body);
       if (!playlist) { stop('Keine unterstützte fMP4-Playlist.'); return; }
+      start = target = start >= playlist.duration ? 0 : seekTarget(start);
       createMedia();
     }
     function createMedia() {
@@ -363,7 +470,11 @@
     }
     video.onerror = function () { stop('Videofehler ' + (video.error ? video.error.code : '?') + ' (H.264/AAC).', false,
       video.error && (video.error.code === 3 || video.error.code === 4)); };
-    video.onended = function () { if (ready()) stop(null, true); };
+    video.onended = function () {
+      if (!ready() || !video.ended) return;
+      if (!draining) { stop(null, true); return; }
+      if (!continueStream()) stop('Ungültiges Ende des Videopuffers.');
+    };
     video.onwaiting = waiting;
     video.onplaying = function () {
       if (!ready()) return;
@@ -385,17 +496,19 @@
     function ready() { return !closed && initialized && target === null && seekTo === null; }
     function seek(seconds) {
       if (!ready() || !isFinite(seconds)) return false;
-      var position = Math.max(0, Math.min(playlist.duration - 0.1, seconds));
+      var requested = seekTarget(seconds);
       try {
-        video.currentTime = position;
+        var local = requested - origin;
         for (var i = 0; i < video.buffered.length; i++) {
-          if (video.buffered.start(i) <= position && position < video.buffered.end(i)) {
+          if (video.buffered.start(i) <= local && local < video.buffered.end(i)) {
+            video.currentTime = local;
             show(video.paused ? 'Pause' : 'Wiedergabe');
             return true;
           }
         }
         keepPaused = video.paused;
-        seekTo = position;
+        if (!origin && !draining) video.currentTime = requested;
+        seekTo = requested;
         waiting();
         pump();
       } catch (e) { stop('Sprung nicht möglich.'); }
@@ -413,10 +526,10 @@
         if (video.paused) play(); else video.pause();
       } else {
         var delta = code === 37 || name === 'ArrowLeft' ? -10 : 10;
-        seek(video.currentTime + delta);
+        seek(position() + delta);
       }
       return true;
     }
-    return { open: open, key: key, stop: stop, seek: seek, ready: ready, tracks: tracks, height: profile.height };
+    return { open: open, key: key, stop: stop, seek: seek, ready: ready, position: position, duration: duration, tracks: tracks, height: profile.height };
   };
 }(window));

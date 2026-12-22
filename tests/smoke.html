@@ -187,12 +187,13 @@
     var originalPlayer = window.JellyfinPlayer;
     window.JellyfinPlayer = function (client, item, start, video, status, finish) {
       return { tracks: {Audio:[],Subtitle:[]}, ready:function () { return true; },
+        position:function () { return 84; }, duration:function () { return 120; },
         open:function () {}, key:function () { finish(); return true; } };
     };
     press('Enter'); press('ArrowDown');
     check(/^Qualität/.test(document.activeElement.textContent), 'player menu focus');
     press('ArrowRight'); check(/720p/.test(document.activeElement.textContent), 'preview 720p');
-    press('ArrowDown'); check(/^Position/.test(document.activeElement.textContent), 'menu down');
+    press('ArrowDown'); check(/^Position.*70 %/.test(document.activeElement.textContent), 'absolute movie position');
     press('ArrowUp'); press('ArrowUp');
     check(document.activeElement.textContent === 'Beenden', 'menu wraps');
     selected(document.activeElement);

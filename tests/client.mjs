@@ -347,7 +347,23 @@ function ready(){
   reply(metadata.find(r=>r.url.includes('adjacentTo=')),200,{Items:[item,{Type:'Episode',Id:'abc456',Name:'Next',SeriesId:'series1'}]});
   video.buffered={length:1,start:()=>0,end:()=>32};
 }
+// Model a replacement whose local clock has restarted inside the intro interval.
+const realPlayer=window.JellyfinPlayer;
+let offset=20;
+window.JellyfinPlayer=(...args)=>{
+  const stream=realPlayer(...args), position=stream.position;
+  stream.position=()=>offset+position();
+  return stream;
+};
 startVideo();ready();
+window.JellyfinPlayer=realPlayer;
+video.duration=28;video.currentTime=4;video.timeupdate();
+const bar=find(elements.root,n=>n.tagName==='PROGRESS');
+assert.equal(bar.max,80);assert.equal(bar.value,24);
+assert.equal(elements.skipSegment.style.display,'none');
+menuRow('Kapitel');assert.match(document.activeElement.textContent,/Zwei/);key(27,'Escape');
+key(0,'MediaRewind');assert.equal(video.currentTime,14,'relative key uses absolute film time');
+offset=0;video.duration=80;
 video.currentTime=12;video.timeupdate();
 assert.match(elements.skipSegment.textContent,/Intro/);
 key(38,'ArrowUp');assert.equal(video.currentTime,16);
@@ -410,14 +426,14 @@ respondMedia(playlist);media.sourceopen();append();append();video.onplaying();
 video.loadedmetadata();
 for (const r of reqs.slice(-3)) reply(r,503,{});
 choose('Am Ende');
-video.onended();
+video.ended=true;video.onended();
 assert.equal(reqs.at(-1).url,base+'/Items/abc456/PlaybackInfo');
 const replay=reqs.at(-1);
 reply(replay,200,info);
 respondMedia(playlist);media.sourceopen();append();append();video.onplaying();video.loadedmetadata();
 reply(reqs.at(-1),200,{Items:[item,{...item,Id:'abc456'},{...item,Id:'abc789'}]});
 choose('Am Ende');
-video.onended();
+video.ended=true;video.onended();
 assert.equal(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo','only advance on natural end');
 key(461,'Back');assert.equal(document.activeElement,play());
 const pref=JSON.parse(fs.get('jellyfin.playback'));
