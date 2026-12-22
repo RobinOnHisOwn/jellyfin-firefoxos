@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand:** **0.6.2 läuft auf dem TV**. Der alte 20,2-s-Hänger wird passiert; beim ersten MediaSource-Neuaufbau nach etwa 64,5 s scheitert jedoch das Setzen der Position vor verfügbaren Metadaten. **0.6.3** wartet lokal auf Metadaten und den ersten Medienabschnitt, bevor die Position wiederhergestellt wird; erneute TV-Abnahme offen. Das 32-MiB-Datenbudget und mögliche Ladeübergänge bleiben bestehen. 4K-Decoder und Panelauflösung bleiben unbestätigt. [Diagnose und Testgrenzen](docs/journal/2026-12-21-stall-inside-buffer.md).
+**Stand:** Auf dem TV blieb **0.6.3** beim ersten Quellenwechsel um 64 s hängen. Der Player aus **0.6.4** lief im temporären TV-Test über drei automatische Wechsel bis zum geplanten Stopp bei 2:45,36. **Bei jedem Wechsel stockte das Video.** 0.6.4 ist noch nicht installiert. Langzeitwiedergabe und 4K-Ausgabe bleiben ungeprüft. [Diagnose und Testgrenzen](docs/journal/2026-12-21-nonzero-mse-start.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -109,7 +109,7 @@ Die CLI wartet auf ein Video und liest etwa einmal pro Sekunde dessen Zustand au
 09:52:03Z Wiedergabe · 12.5 s · Puffer 2.5 s · Bereich 10.0–15.0 · 1920×1080 · ready=3 network=2 Fehler=0 · decoded=311 dropped=2
 ```
 
-Die Uhrzeit ist UTC. Der Puffer zählt nur die direkt abspielbaren Sekunden ab der aktuellen Position. „Bereich“ zeigt das aktuelle oder nächste gepufferte Intervall. Bei einem Hänger Position und Bildzähler vergleichen: `decoded` zählt dekodierte, `dropped` verworfene Bilder (`-` = nicht verfügbar).
+Die Uhrzeit ist UTC. Ab 0.6.4 beziehen sich die Sekundenwerte in `debug stream` auf die aktuelle Medienquelle und beginnen beim Wechsel wieder bei null. Die Anzeige im Player und die Meldungen an Jellyfin verwenden die Filmzeit. Der Puffer zählt nur die direkt abspielbaren Sekunden ab der aktuellen Position. „Bereich“ zeigt das aktuelle oder nächste gepufferte Intervall. Bei einem Hänger Position und Bildzähler vergleichen: `decoded` zählt dekodierte, `dropped` verworfene Bilder (`-` = nicht verfügbar).
 
 `ready` und `network` sind die Zustände des HTML-Videoelements, keine Jellyfin-HTTP-Statuscodes. `Fehler=0` bedeutet, dass das Element aktuell keinen Medienfehler meldet. Kurze Ereignisse zwischen zwei Abfragen können fehlen. Die CLI gibt weder Stream-URLs noch Konsoleninhalte aus.
 

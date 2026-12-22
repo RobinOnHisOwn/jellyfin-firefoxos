@@ -48,9 +48,9 @@
 
     function update() {
       if (closed) return;
-      var time = video.currentTime || 0;
-      if (isFinite(video.duration) && video.duration > 0) {
-        timeline.max = video.duration;
+      var time = stream.position(), duration = stream.duration();
+      if (duration > 0) {
+        timeline.max = duration;
         timeline.value = time;
       }
       activeSegment = null;
@@ -112,7 +112,7 @@
     function restart() {
       selection.sourceId = stream.tracks.sourceId;
       selection.paused = video.paused;
-      transition = { item: item, start: video.currentTime, selection: selection };
+      transition = { item: item, start: stream.position(), selection: selection };
       stream.stop();
     }
     function closeMenu() {
@@ -164,12 +164,12 @@
       }
       if (chapters.length) {
         var chapter = chapters[0];
-        chapters.forEach(function (entry) { if (entry.value <= video.currentTime) chapter = entry; });
+        chapters.forEach(function (entry) { if (entry.value <= stream.position()) chapter = entry; });
         row('Kapitel' + (chapters.length === 1 ? ': ' + chapter.label : ''), chapters, chapter.value, stream.seek);
       }
       var positions = [];
       for (var percent = 0; percent < 100; percent += 5) positions.push(choice(percent, percent + ' %'));
-      row('Position', positions, Math.min(95, Math.floor(video.currentTime / timeline.max * 20) * 5),
+      row('Position', positions, Math.min(95, Math.floor(stream.position() / timeline.max * 20) * 5),
         function (value) { stream.seek(timeline.max * value / 100); });
       if (previous) action('Vorherige Folge: ' + previous.Name, function () { changeEpisode(previous); });
       if (next) action('Nächste Folge: ' + next.Name, function () { changeEpisode(next); });
@@ -206,7 +206,7 @@
         else if (code === 38 || code === 40) openMenu();
         else if (code === 176 || name === 'MediaTrackNext') changeEpisode(next);
         else if (code === 177 || name === 'MediaTrackPrevious') changeEpisode(previous);
-        else if (name === 'MediaRewind' || name === 'MediaFastForward') stream.seek(video.currentTime + (name === 'MediaRewind' ? -10 : 10));
+        else if (name === 'MediaRewind' || name === 'MediaFastForward') stream.seek(stream.position() + (name === 'MediaRewind' ? -10 : 10));
         else if (name === 'MediaPlay' || name === 'MediaPause') {
           if (video.paused === (name === 'MediaPlay')) stream.key(179);
         } else return stream.key(code, name);
