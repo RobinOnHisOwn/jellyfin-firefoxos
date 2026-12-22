@@ -17,12 +17,19 @@ function fixture({height=2160,size=4*MiB,sizes,paused=false,count=300,corrupt,st
   for(let i=0;i<count;i++)starts.push(starts[i]+duration(i));
   const writes=[],parts=[],status={parentNode:{style:{}}};
   const requests=[],finished=[],medias=[],revoked=[],active=new Set(),timers=new Map(),rejects=[];
-  let ranges=[],timer=0,time=0,autoMetadata=true;
+  let ranges=[],timer=0,time=0,autoMetadata=true,closing;
+  function notifyClose(){
+    const old=closing;closing=null;
+    old?.sourceclose?.();
+  }
   const video={readyState:1,get currentTime(){return time;},set currentTime(value){if(this.readyState===0)throw Object.assign(new Error('metadata unavailable'),{name:'InvalidStateError'});writes.push(value);time=value;},paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted:true,
     get buffered(){return {length:ranges.length,start:i=>ranges[i][0],end:i=>ranges[i][1]};},
     play(){this.paused=false;this.onplaying();return {catch(fn){rejects.push(fn);}};},
     pause(){this.paused=true;this.onpause?.();},removeAttribute(){delete this.src;},
-    load(){time=0;this.ended=false;this.readyState=0;ranges=[];this.playbackRate=this.defaultPlaybackRate;this.ontimeupdate?.();}
+    load(){
+      const old=medias.at(-1);
+      if(old.readyState!=='closed'){old.readyState='closed';closing=old;}
+      time=0;this.ended=false;this.readyState=0;ranges=[];this.playbackRate=this.defaultPlaybackRate;this.ontimeupdate?.();}
   };
   const root={setTimeout(fn,ms){timers.set(++timer,{fn,ms});return timer;},clearTimeout(i){timers.delete(i);},
     URL:{createObjectURL(){const url='blob:'+medias.length;active.add(url);assert.equal(active.size,1,'release old URL before attaching a new source');return url;},revokeObjectURL(url){active.delete(url);revoked.push(url);}},
@@ -30,6 +37,7 @@ function fixture({height=2160,size=4*MiB,sizes,paused=false,count=300,corrupt,st
       static isTypeSupported(){return true;}
       constructor(){medias.push(this);this.readyState='closed';}
       addEventListener(name,fn){this[name]=fn;}
+      removeEventListener(name,fn){if(this[name]===fn)delete this[name];}
       addSourceBuffer(){
         return this.buffer={bytes:0,removals:[],updating:false,
           addEventListener(name,fn){this[name]=fn;},
@@ -64,24 +72,26 @@ function fixture({height=2160,size=4*MiB,sizes,paused=false,count=300,corrupt,st
     const data=new ArrayBuffer(length);data.segment=part;
     const header=part<0?init:fragment(starts[part],512), bytes=Buffer.from(data);
     header.copy(bytes);bytes.writeUInt32BE(length-header.length,header.length);bytes.write('free',header.length+4);
-    corrupt?.(bytes,part,medias.length);
+    corrupt?.(bytes,part);
     r.cb(null,data);
   }
-  function metadata(){video.readyState=1;video.onloadedmetadata?.();}
-  function settle(){for(let i=0;i<100;i++){
+  function metadata(local=time){time=local;video.readyState=1;video.onloadedmetadata?.();}
+  function settle(network=true){for(let i=0;i<100;i++){
+    notifyClose();
     const media=medias.at(-1);if(finished.length)return;
     if(media.readyState==='closed'){media.readyState='open';media.sourceopen();continue;}
     if(autoMetadata&&video.readyState===0){metadata();continue;}
     if(media.buffer?.updating){media.buffer.updating=false;media.buffer.updateend();continue;}
-    if(pending()){respond();continue;}return;
+    if(network&&pending()){respond();continue;}return;
   }throw Error('pump did not settle');}
   function advance(local){time=local;video.ontimeupdate();settle();}
-  function poll(){
-    const [id,t]=[...timers].find(([,t])=>t.fn.name==='checkProgress');
+  function poll(local=time){
+    time=local;
+    const [id,t]=[...timers].sort((a,b)=>a[1].ms-b[1].ms)[0];
     timers.delete(id);t.fn();
   }
   function ended(){time=video.duration;video.ended=true;video.paused=true;video.onended();}
-  return {root,video,player,writes,parts,status,poll,ended,requests,finished,medias,revoked,active,timers,rejects,pending,respond,settle,advance,metadata,delayMetadata(){autoMetadata=false;}};
+  return {root,video,player,writes,parts,status,poll,ended,notifyClose,requests,finished,medias,revoked,active,timers,rejects,pending,respond,settle,advance,metadata,delayMetadata(){autoMetadata=false;}};
 }
 const failures=[];
 function test(name,run){try{run();console.log('PASS '+name);}catch(e){failures.push(e);console.error('FAIL '+name+': '+e.message);}}
@@ -163,7 +173,152 @@ function rotate(f,paused=false){
   drain(f);
   if(paused){f.video.pause();f.player.seek(34);}
   else f.ended();
+  f.notifyClose();
 }
+test('a drained source resumes with the already downloaded init and fragment even when the network stalls',()=>{
+  const f=fixture();rotate(f);
+  f.settle(false);
+  assert.equal(f.player.ready(),true,'no new network response needed to resume');
+  assert.equal(f.player.position(),28);
+  assert.deepEqual(f.parts.at(-1),[7,0]);
+  assert.deepEqual(f.writes,[0]);
+  f.player.stop();
+});
+test('the model switches within 750 ms at the Panasonic stop position without ended',()=>{
+  let now=0;
+  const f=fixture({size:1800000});
+  f.root.performance={now:()=>now};
+  f.settle();
+  for(let t=4;t<=68;t+=4)f.advance(t);
+  f.advance(71.880022);
+  while(f.medias.length===1){
+    const delay=Math.min(...[...f.timers.values()].map(t=>t.ms));
+    now+=delay;
+    assert.ok(now<=750,'still waiting for the old clock after 750 ms');
+    f.poll();f.notifyClose();
+  }
+  assert.ok(now>=500,'allow the decoder two stationary intervals');
+  f.settle();
+  assert.equal(f.player.position(),72);
+  assert.deepEqual(f.writes,[0]);
+  f.player.stop();
+});
+test('72 s handoff separates the missing-ended wait from replacement startup',()=>{
+  for(const ended of [true,false]){
+    let now=0;
+    const f=fixture({size:1800000});
+    f.root.performance={now:()=>now};
+    f.settle();
+    for(let t=4;t<=68;t+=4)f.advance(t);
+    now=72000;f.advance(71.880022);
+    if(ended)f.ended();
+    else {
+      now=72125;f.poll(); // first sample halfway through a drain poll interval
+      now+=250;f.poll();
+      now+=250;f.poll();
+    }
+    const switched=ended?72000:72625;
+    now=switched+300;f.settle();f.advance(0);
+    now=switched+400;f.advance(0.1);
+    now=switched+600;f.advance(0.3);
+    assert.deepEqual({...f.video.jellyfinTransition},{
+      boundary:72,ended,lastMs:72000,switchMs:switched,firstMs:switched+400
+    });
+    f.player.stop();
+  }
+});
+test('handoff timing follows successive film boundaries even between timeupdate events',()=>{
+  let now=0;
+  // Synthetic response sizes put the 32 MiB crossings at the three observed boundaries.
+  const f=fixture({sizes:[1024,...Array(18).fill(1800000),...Array(30).fill(3000000)]});
+  f.root.performance={now:()=>now};
+  f.settle();
+  for(const [boundary,local] of [[72,72],[116,44],[160,44]]){
+    for(let t=4;t<local;t+=4)f.advance(t);
+    now=boundary*1000;
+    f.poll(local-0.16);
+    now+=250;f.poll();
+    now+=250;f.poll();f.settle(false);
+    assert.equal(f.player.ready(),true);
+    now+=1000;f.poll(0.2);
+    assert.deepEqual({...f.video.jellyfinTransition},{
+      boundary,ended:false,lastMs:now-1500,switchMs:now-1000,firstMs:now
+    });
+  }
+  f.player.stop();
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,1602000000);
+});
+test('Panasonic replay: release each drained source before creating its successor',()=>{
+  // Synthetic sizes; 248 s was the last observed buffered end, not a confirmed switch.
+  const sizes=[1024,...Array(18).fill(1800000),...Array(22).fill(3000000),
+    ...Array(13).fill(2500000),...Array(12).fill(3600000)];
+  const f=fixture({sizes});f.settle();
+  for(const [boundary,last] of [[72,71.960022],[116,44.000022],[160,43.960022],[212,51.840022],[248,35.880022]]){
+    for(let t=4;t<last;t+=4)f.advance(t);
+    const count=f.medias.length;
+    f.poll(last);f.poll();f.poll();
+    assert.equal(f.player.position(),boundary);
+    assert.equal(f.active.size,0,'no replacement URL before sourceclose at '+boundary);
+    assert.equal(f.medias.length,count);
+    f.notifyClose();f.settle(false);
+    assert.equal(f.medias.length,count+1);
+    assert.equal(f.player.ready(),true);
+  }
+  f.advance(0.2);assert.equal(f.player.position(),248.2);
+  assert.deepEqual(f.writes,[0]);f.player.stop();
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,2482000000);
+});
+test('a nonzero replacement clock at metadata is not evidence of progress',()=>{
+  let now=1000;
+  const f=fixture();
+  f.root.performance={now:()=>now};
+  f.delayMetadata();rotate(f);f.settle();
+  now=1200;
+  f.metadata(0.02);f.settle();f.advance(0.02);
+  now=1800;f.advance(0.22);
+  assert.equal(f.video.jellyfinTransition.firstMs,1800);
+  f.player.stop();
+});
+test('pause or seek before new clock progress invalidates handoff timing',()=>{
+  for(const key of ['Enter','ArrowLeft']){
+    const f=fixture();
+    f.root.performance={now:()=>1000};
+    rotate(f);f.settle();
+    assert.equal(f.video.jellyfinTransition.firstMs,null);
+    f.player.key(0,key);f.settle();
+    f.advance(0.1);
+    assert.equal(f.video.jellyfinTransition,null);
+    f.player.stop();
+  }
+});
+test('a paused clock at the boundary cannot count the viewer’s pause as handoff delay',()=>{
+  let now=1000;
+  const f=fixture();
+  f.root.performance={now:()=>now};
+  drain(f);f.advance(27.9);f.video.pause();f.advance(27.9);
+  now=61000;f.video.play();f.ended();f.settle();f.advance(0.1);
+  assert.equal(f.video.jellyfinTransition,null);
+  f.player.stop();
+});
+test('after rewinding, new progress below the old high point starts a fresh measurement',()=>{
+  let now=1000;
+  const f=fixture();
+  f.root.performance={now:()=>now};
+  drain(f);f.advance(27.9);
+  f.player.seek(26);
+  now=3000;f.advance(27.84);
+  now=3200;f.ended();f.settle();
+  assert.equal(f.video.jellyfinTransition?.lastMs,3000);
+  f.player.stop();
+});
+test('a brief pause between polls restarts the stationary window at the edge',()=>{
+  const f=fixture();drain(f);f.advance(27.88);
+  f.poll();f.poll();f.video.pause();f.video.play();f.poll();
+  assert.equal(f.medias.length,1,'resume must not discard the tail');
+  f.advance(27.99);f.poll();f.poll();assert.equal(f.medias.length,1);
+  f.poll();f.settle();assert.equal(f.player.position(),28);
+  f.player.stop();
+});
 test('no automatic switch on pause, seek, moving clock, or an earlier stall',()=>{
   const f=fixture();drain(f);
   for(const time of [26,27.7]){f.advance(time);f.poll();f.poll();f.poll();}
@@ -205,8 +360,7 @@ test('only final EOF completes the title',()=>{
   assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,360000000);
 });
 for(const fault of ['size','track','underflow','sidx'])test('reject invalid replacement MP4: '+fault,()=>{
-  const f=fixture({corrupt(b,part,n){
-    if(n!==2)return;
+  const f=fixture({corrupt(b,part){
     if(fault==='size'&&part===-1)b.writeUInt32BE(0,0);
     if(part!==7)return;
     if(fault==='track')b.writeUInt32BE(99,28);
@@ -218,8 +372,8 @@ for(const fault of ['size','track','underflow','sidx'])test('reject invalid repl
 });
 test('a late invalid audio timestamp leaves the earlier video timestamp untouched',()=>{
   let original;
-  const f=fixture({corrupt(b,part,n){
-    if(n===2&&part===7){original=b;b.writeUInt32BE(0,92);}
+  const f=fixture({corrupt(b,part){
+    if(part===7){original=b;b.writeUInt32BE(0,92);}
   }});
   rotate(f);f.settle();assert.match(f.finished[0][0],/Zeitachse/);
   assert.equal(original.readUInt32BE(48),28*12800);
@@ -242,6 +396,26 @@ test('paused reset preserves pause, position and ignores stale decoder events',(
 test('late play promise rejection from a detached source is ignored',()=>{
   const f=fixture();f.settle();const oldReject=f.rejects[0];rotate(f);
   assert.equal(f.medias.length,2);oldReject();assert.equal(f.finished.length,0);f.settle();f.player.stop();
+});
+test('stop during source retirement releases the pending close listener and never reattaches',()=>{
+  const f=fixture();drain(f);f.ended();
+  assert.equal(f.player.ready(),false);
+  assert.equal(f.active.size,0);
+  f.player.stop();
+  assert.equal(f.medias[0].sourceclose,undefined);
+  f.notifyClose();
+  assert.equal(f.medias.length,1);assert.equal(f.timers.size,0);
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,280000000);
+  assert.equal(f.requests.filter(r=>r.method==='DELETE').length,1);
+});
+test('missing sourceclose fails once within the existing watchdog budget',()=>{
+  const f=fixture();drain(f);f.ended();
+  const watchdog=[...f.timers.values()].find(t=>t.ms===45000);
+  assert.ok(watchdog);watchdog.fn();f.notifyClose();
+  assert.match(f.finished[0]?.[0]||'',/Quelle nicht geschlossen/);
+  assert.equal(f.finished.length,1);assert.equal(f.medias.length,1);
+  assert.equal(f.active.size,0);assert.equal(f.timers.size,0);
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.Failed,true);
 });
 test('stop while reset is attaching reports saved position and cleans once',()=>{
   const f=fixture();rotate(f);const saved=28;

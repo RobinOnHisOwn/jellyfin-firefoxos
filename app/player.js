@@ -141,8 +141,8 @@
     var playlist, media, buffer, url, pending, watchdog, hide, retryTimer;
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
-    var state = '', progressTimer, observed = null, stalled = 0, lastGap = null, gapAttempts = 0;
-    var appended = 0, pendingStart = false;
+    var state = '', progressTimer, pollMs, observed = null, stalledMs = 0, lastGap = null, gapAttempts = 0;
+    var appended = 0, pendingStart = false, initBytes = null, handoff = null;
     // Only the media element and buffered ranges use source-local seconds.
     var origin = 0, scales, draining = false;
     function position() { return seekTo !== null ? seekTo : target !== null ? target : origin + video.currentTime; }
@@ -153,7 +153,17 @@
       video.removeAttribute('src'); video.load();
       if (url) { root.URL.revokeObjectURL(url); url = null; }
     }
-    function rebuild(seconds, paused) {
+    var closing = null;
+    function cancelCloseWait() {
+      if (closing) closing.removeEventListener('sourceclose', resumeAfterClose);
+      closing = null;
+    }
+    function resumeAfterClose() {
+      if (closed || this !== closing) return;
+      cancelCloseWait();
+      createMedia();
+    }
+    function rebuild(seconds, paused, automatic) {
       jump(seconds);
       origin = playlist.segments[next].start / ticks;
       start = target;
@@ -161,12 +171,33 @@
       keepPaused = paused;
       initialized = busy = pendingStart = false; next = -1;
       root.clearTimeout(progressTimer); progressTimer = null;
-      observed = lastGap = null; stalled = gapAttempts = 0;
+      observed = lastGap = null; stalledMs = gapAttempts = 0;
       var rate = video.playbackRate;
       video.defaultPlaybackRate = rate;
+      // Gecko queues sourceclose during load(). Do not attach in the same teardown call.
+      if (automatic) {
+        closing = media;
+        closing.addEventListener('sourceclose', resumeAfterClose);
+      }
       detach();
       video.playbackRate = rate;
-      waiting(); createMedia();
+      waiting();
+      if (!automatic) createMedia();
+    }
+    // Keep only the latest automatic handoff for debug stream. Clock samples are not frames.
+    var lastClock = 0, lastMs = null;
+    function resetTiming(time) {
+      observed = null; stalledMs = 0;
+      lastClock = time; lastMs = null;
+      video.jellyfinTransition = null;
+    }
+    function sampleClock(time) {
+      if (!root.performance || typeof root.performance.now !== 'function') return;
+      if (video.seeking || (video.paused && !video.ended) || !(time > lastClock)) return;
+      lastClock = time;
+      lastMs = root.performance.now();
+      var transition = video.jellyfinTransition;
+      if (transition && transition.firstMs === null) transition.firstMs = lastMs;
     }
     function continueStream() {
       var boundary = playlist.segments[next].start / ticks;
@@ -177,20 +208,32 @@
           Math.abs(origin + video.duration - boundary) > 0.25 ||
           !isFinite(video.currentTime) || Math.abs(video.currentTime - video.duration) > 0.25 ||
           Math.abs(position() - boundary) > 0.25) return false;
-      rebuild(boundary, false);
+      video.jellyfinTransition = lastMs === null ? null : {
+        boundary: boundary, ended: video.ended,
+        lastMs: lastMs, switchMs: root.performance.now(), firstMs: null
+      };
+      lastMs = null;
+      rebuild(boundary, false, true);
       return true;
+    }
+    function scheduleProgress() {
+      pollMs = draining ? 250 : 1000;
+      progressTimer = root.setTimeout(checkProgress, pollMs);
     }
     function checkProgress() {
       if (closed) return;
-      progressTimer = root.setTimeout(checkProgress, 1000);
-      var time = video.currentTime;
-      if (!ready() || video.paused || video.seeking || video.ended || video.playbackRate <= 0 || time !== observed) {
-        observed = time; stalled = 0; return;
+      scheduleProgress();
+      var time = video.currentTime, active = ready();
+      if (active) sampleClock(time);
+      if (!active || video.paused || video.seeking || video.ended || video.playbackRate <= 0 || time !== observed) {
+        observed = time; stalledMs = 0; return;
       }
-      if (++stalled >= 45) { stop('Kein Wiedergabefortschritt.'); return; }
-      if (stalled < 2 || busy || buffer.updating) return;
+      stalledMs += pollMs;
+      if (stalledMs >= 45000) { stop('Kein Wiedergabefortschritt.'); return; }
+      if (stalledMs < 2 * pollMs || busy || buffer.updating) return;
       try {
         if (draining && continueStream()) return;
+        if (stalledMs < 2000) return;
         for (var i = 0; i < video.buffered.length; i++) {
           var begin = video.buffered.start(i), end = video.buffered.end(i);
           if (begin <= time && time < end) return;
@@ -201,7 +244,7 @@
           if (gapAttempts >= 2) { stop('Wiedergabe hängt an einer Pufferlücke.'); return; }
           gapAttempts++;
           video.currentTime = begin + 0.05;
-          observed = video.currentTime; stalled = 0;
+          observed = video.currentTime; stalledMs = 0;
           return;
         }
       } catch (e) { stop('Videoposition nicht verfügbar.'); }
@@ -220,7 +263,9 @@
       if (closed || (started && video.paused && seekTo === null && target === null)) return;
       show('Laden …');
       root.clearTimeout(watchdog);
-      watchdog = root.setTimeout(function () { stop('Kein Wiedergabefortschritt.'); }, 45000);
+      watchdog = root.setTimeout(function () {
+        stop(closing ? 'Alte Quelle nicht geschlossen.' : 'Kein Wiedergabefortschritt.');
+      }, 45000);
     }
     function report(event, failed) {
       lastReport = Date.now();
@@ -248,6 +293,8 @@
       } : null;
       root.clearTimeout(watchdog); root.clearTimeout(hide);
       root.clearTimeout(retryTimer); root.clearTimeout(progressTimer);
+      cancelCloseWait();
+      initBytes = handoff = null;
       if (pending) pending.abort();
       if (started) {
         report('/Stopped', !!error);
@@ -302,6 +349,14 @@
       next = 0;
       while (next + 1 < playlist.segments.length && playlist.segments[next + 1].start <= Math.round(target * ticks)) next++;
     }
+    function loadPart(accept) {
+      // The playlist has a single EXT-X-MAP; reuse the pair only on automatic continuation.
+      if (handoff && next === -1 && initBytes.byteLength) { accept(initBytes); return; }
+      var saved = handoff;
+      handoff = null;
+      if (saved && saved.index === next) { accept(saved.bytes); return; }
+      request(base + 'hls1/main/' + next + '.mp4', 'arraybuffer', null, accept);
+    }
     function pump() {
       if (closed || busy || pendingStart || !buffer || buffer.updating || media.readyState === 'closed') return;
       var ranges = video.buffered, time = video.currentTime;
@@ -310,6 +365,7 @@
         if (seekTo !== null) {
           var requested = seekTo;
           seekTo = null;
+          handoff = null;
           if (origin || draining) { rebuild(requested, keepPaused); return; }
           jump(requested);
           buffer.remove(0, media.duration);
@@ -328,7 +384,7 @@
         options.runtimeTicks = part ? part.start : 0;
         options.actualSegmentLengthTicks = part ? part.length : 0;
         busy = true;
-        request(base + 'hls1/main/' + next + '.mp4', 'arraybuffer', null, function (bytes) {
+        loadPart(function (bytes) {
           if (!bytes || !bytes.byteLength) { stop('Leeres Videosegment.'); return; }
           if (bytes.byteLength > bufferLimit) { stop('Videosegment überschreitet Pufferlimit.'); return; }
           if (seekTo !== null) { busy = false; pump(); return; }
@@ -338,7 +394,13 @@
               stop('Pufferlimit ohne Wiedergabefortschritt erreicht.'); return;
             }
             // Finish the already buffered data. Leave next at the first unappended fragment.
+            if (initBytes && initBytes.byteLength && bytes.byteLength <= 8 * 1024 * 1024) {
+              handoff = { index: next, bytes: bytes };
+            }
             busy = false; draining = true;
+            // Sample faster only while draining; keep gap repair and failure budgets in ms.
+            observed = null; stalledMs = 0;
+            root.clearTimeout(progressTimer); scheduleProgress();
             try { media.endOfStream(); }
             catch (e) { stop('Videopuffer konnte nicht abgeschlossen werden.'); }
             return;
@@ -349,6 +411,7 @@
               else rebase(bytes, scales, origin);
             } catch (e) { stop('Nicht unterstützte fMP4-Zeitachse.'); return; }
           }
+          if (next === -1) initBytes = bytes.byteLength <= 64 * 1024 ? bytes : null;
           try { buffer.appendBuffer(bytes); appended += bytes.byteLength; }
           catch (e) { stop('Videopuffer konnte nicht gefüllt werden.', false, true); }
         });
@@ -382,8 +445,9 @@
         if (origin && target === origin) {
           if (rangeStart > 0.05 || video.currentTime > 0.05) { stop('Ungültiger Start der Zeitachse.'); return; }
         } else video.currentTime = Math.max(target - origin, rangeStart);
+        lastClock = video.currentTime;
         target = null; pendingStart = false;
-        if (!progressTimer) progressTimer = root.setTimeout(checkProgress, 1000);
+        if (!progressTimer) scheduleProgress();
         if (!keepPaused) play();
         else { root.clearTimeout(watchdog); show('Pause'); }
         pump();
@@ -484,11 +548,13 @@
     };
     video.onpause = function () {
       if (!ready() || video.ended) return;
+      if (video.paused) resetTiming(video.currentTime);
       root.clearTimeout(watchdog); show('Pause');
       if (started) report('/Progress');
     };
     video.ontimeupdate = function () {
       if (!ready() || !started) return;
+      sampleClock(video.currentTime);
       timeLabel();
       if (Date.now() - lastReport >= 10000) report('/Progress');
       pump();
@@ -499,6 +565,7 @@
       var requested = seekTarget(seconds);
       try {
         var local = requested - origin;
+        resetTiming(local);
         for (var i = 0; i < video.buffered.length; i++) {
           if (video.buffered.start(i) <= local && local < video.buffered.end(i)) {
             video.currentTime = local;

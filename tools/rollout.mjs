@@ -64,9 +64,13 @@ const streamProbe = `(function () {
       if (typeof quality.droppedVideoFrames === 'number') dropped = quality.droppedVideoFrames;
     }
   } catch (e) { /* Optional counters vary by firmware. */ }
-  return JSON.stringify([t, start, end, v.videoWidth, v.videoHeight, v.readyState, v.networkState,
+  var fields = [t, start, end, v.videoWidth, v.videoHeight, v.readyState, v.networkState,
     v.error ? v.error.code : 0, v.paused ? 1 : 0, v.seeking ? 1 : 0, v.ended ? 1 : 0,
-    decoded, dropped]);
+    decoded, dropped];
+  var change = v.jellyfinTransition;
+  if (change) fields.push(change.boundary, change.ended ? 1 : 0, change.lastMs, change.switchMs,
+    change.firstMs === null ? -1 : change.firstMs);
+  return JSON.stringify(fields);
 })()`;
 
 function streamStatus({result, exception}) {
@@ -75,13 +79,22 @@ function streamStatus({result, exception}) {
   if (result === 'idle') return 'Kein Video – warte auf Wiedergabe …';
   let fields;
   try { fields = JSON.parse(result); } catch { throw invalid; }
-  if (!Array.isArray(fields) || fields.length !== 13 || !fields.every(Number.isFinite)) throw invalid;
-  const [time,start,end,width,height,ready,network,error,paused,seeking,ended,decoded,dropped] = fields;
+  if (!Array.isArray(fields) || ![13,18].includes(fields.length) || !fields.every(Number.isFinite)) throw invalid;
+  const [time,start,end,width,height,ready,network,error,paused,seeking,ended,decoded,dropped,
+    boundary,fromEnd,lastMs,switchMs,firstMs] = fields;
+  let transition = '';
+  if (boundary !== undefined) {
+    if (boundary <= 0 || ![0,1].includes(fromEnd) || lastMs < 0 || switchMs < lastMs ||
+        (firstMs !== -1 && firstMs < switchMs)) throw invalid;
+    const after = firstMs === -1 ? 'offen' : Math.round(firstMs - switchMs) + ' ms';
+    transition = ` · Wechsel ${boundary} s (${fromEnd ? 'ended' : 'Stillstand'})` +
+      ` · davor ${Math.round(switchMs - lastMs)} ms · danach ${after}`;
+  }
   const state = ended ? 'Ende' : seeking ? 'Sprung' : paused ? 'Pause' : ready < 3 ? 'Laden' : 'Wiedergabe';
   const ahead = start <= time && time < end ? end - time : 0;
   const range = start < 0 ? '-' : start.toFixed(1) + '–' + end.toFixed(1);
   return `${state} · ${time.toFixed(1)} s · Puffer ${ahead.toFixed(1)} s · Bereich ${range} · ${width}×${height}` +
-    ` · ready=${ready} network=${network} Fehler=${error} · decoded=${decoded < 0 ? '-' : decoded} dropped=${dropped < 0 ? '-' : dropped}`;
+    ` · ready=${ready} network=${network} Fehler=${error} · decoded=${decoded < 0 ? '-' : decoded} dropped=${dropped < 0 ? '-' : dropped}` + transition;
 }
 
 async function debugStream(call, apps, ask, log, pause) {
