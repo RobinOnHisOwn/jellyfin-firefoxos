@@ -20,3 +20,17 @@ For authorized TV work, prefer one interactive `./tv connect` session. Reuse you
 Use direct commands only for a requested one-off action. Never bypass TV approval or the typed update confirmation. See [TV connection modes](README.md#tv-verbindung-wählen).
 
 For temporary playback tests, agree on the cutoff, confirm the probe is armed before asking the user to start, then verify cleanup and disconnection. Record measurements, user observations and remaining unknowns separately in `docs/journal/`. Log only allowlisted diagnostics, never credentials, request headers, payloads or raw media URLs. Keep TLS verification enabled.
+
+## Agent skills
+
+### Issue tracker
+
+Issues are tracked locally in Markdown. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Use the five canonical triage labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context repository. See `docs/agents/domain.md`.
