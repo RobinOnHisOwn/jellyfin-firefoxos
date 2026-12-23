@@ -176,6 +176,8 @@ assert.ok(reqs.every(r=>!/(private-ticket|quick-token|123456|[?&]secret=)/i.test
 assert.deepEqual([...fs.values()],[JSON.stringify({server:base,token:'quick-token'})]);
 window.setTimeout=setTimeout; window.clearTimeout=clearTimeout;
 const item={Id:'abc123', Type:'Episode', SeriesId:'series1', Name:'Demo', UserData:{PlaybackPositionTicks:120000000}};
+window.Worker=class {};
+window.Blob=Blob;
 reply(reqs.find(r=>r.url.startsWith(base+'/UserItems/Resume')),200,{Items:[item]});
 find(elements.root,n=>n.className==='card').click();
 const play=()=>find(elements.root,n=>n.id==='play');
@@ -230,7 +232,25 @@ function startVideo(){
   assert.equal(params.get('level'),'40');
   assert.equal(params.get('maxFramerate'),'30');
 }
-quality().click();quality().click();
+// The session opt-in must reach both launch buttons without changing saved preferences.
+const launches=[];
+const originalPlayer=window.JellyfinPlayer;
+window.JellyfinPlayer=(...args)=>{
+  launches.push([args[2],args[6].continuous]);
+  return originalPlayer(...args);
+};
+assert.ok(button('Player: Standard'));
+play().click();key(461,'Back');
+button('Player: Standard').click();
+quality().click();
+assert.equal(JSON.parse(fs.get('jellyfin.playback')).continuous,undefined);
+button('Von vorn').click();key(461,'Back');
+play().click();key(461,'Back');
+button('Player: Kontinuierlich (Test)').click();
+play().click();key(461,'Back');
+assert.deepEqual(launches,[[12,false],[0,true],[12,true],[12,false]]);
+window.JellyfinPlayer=originalPlayer;
+quality().click();
 key(13,'Enter');
 assert.equal(JSON.parse(reqs.at(-1).data).MaxStreamingBitrate,15128000);
 reply(reqs.at(-1),200,info);

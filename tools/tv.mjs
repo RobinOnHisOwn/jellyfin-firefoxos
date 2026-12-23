@@ -46,8 +46,9 @@ async function session(check, once) {
   rl.on('close', () => link.close());
   try {
     await link.ready;
-    const ask = async prompt => {
-      try { return await rl.question(prompt, {signal:link.signal}); }
+    const ask = async (prompt, cancel) => {
+      const signal = cancel ? AbortSignal.any([link.signal, cancel]) : link.signal;
+      try { return await rl.question(prompt, {signal}); }
       catch (error) { throw link.signal.reason ?? error; }
     };
     await runSession(link.call, ask, check, console.log, pause, once);

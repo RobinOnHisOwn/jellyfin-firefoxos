@@ -39,6 +39,7 @@
       rate: [0.5, 0.75, 1, 1.25, 1.5, 2].indexOf(saved.rate) >= 0 ? saved.rate : 1,
       zoom: [1.25, 1.5].indexOf(saved.zoom) >= 0 ? saved.zoom : 1,
       after: ['Wiederholen', 'Nächste Folge'].indexOf(saved.after) >= 0 ? saved.after : 'Stopp',
+      continuous: false,
       muted: false
     };
     home();
@@ -487,6 +488,15 @@
           if (!rememberPlayback()) text('message', 'Einstellung gilt nur bis zum Neustart.');
         };
         content.appendChild(quality);
+        if (typeof window.Worker === 'function' && typeof window.Blob === 'function') {
+          var standard = 'Player: Standard', experimental = 'Player: Kontinuierlich (Test)';
+          var mode = node('button', 'button', playback.continuous ? experimental : standard);
+          mode.onclick = function () {
+            playback.continuous = !playback.continuous;
+            mode.textContent = playback.continuous ? experimental : standard;
+          };
+          content.appendChild(mode);
+        }
         play.focus();
       }
     });
@@ -498,7 +508,8 @@
     root.innerHTML = '';
     var screen = node('div', 'player');
     root.appendChild(screen);
-    player = window.TVControls(client, item, start, screen, node, playback, selection || {}, function (error, transition) {
+    selection = selection || { continuous: playback.continuous };
+    player = window.TVControls(client, item, start, screen, node, playback, selection, function (error, transition) {
       player = null;
       if (!error && transition) {
         launch(client, transition.item, transition.start, transition.selection);

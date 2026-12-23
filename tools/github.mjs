@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 
 const repo = 'RobinOnHisOwn/jellyfin-firefoxos';
 
@@ -9,6 +10,24 @@ function github(path) {
   } catch {
     throw Error('GitHub-Abfrage fehlgeschlagen. Run-ID, gh-Anmeldung und Leserechte prüfen.');
   }
+}
+
+async function activeRuns(path) {
+  try {
+    const {stdout} = await promisify(execFile)('gh',
+      ['api', '--hostname', 'github.com', 'repos/' + repo + '/' + path], {timeout:5000});
+    return JSON.parse(stdout);
+  } catch {
+    throw Error('Rolloutfenster nicht prüfbar.');
+  }
+}
+
+// Never block the playback observer for five sequential GitHub timeouts.
+export async function checkRolloutWindow(get = activeRuns) {
+  await Promise.all(['requested','waiting','pending','queued','in_progress'].map(async status => {
+    const runs = await get('actions/runs?branch=main&status=' + status + '&per_page=1');
+    if (runs?.total_count !== 0) throw Error('Kein freies main-Rolloutfenster.');
+  }));
 }
 
 export function checkMainPush(env, get = github) {

@@ -43,6 +43,7 @@ let
     cd ${source}
     node tests/webide.mjs
     node tests/rollout.mjs
+    node tests/series.mjs
     node tests/build.mjs
     node tests/github.mjs
     node tests/auto-main.mjs
