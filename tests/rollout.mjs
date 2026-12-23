@@ -9,6 +9,10 @@ function cli(...args) {
 }
 
 assert.match(cli('--help').stdout, /deploy --dry-run/);
+assert.match(cli('--help').stdout, /debug series/);
+assert.match(cli('--help').stdout, /debug seek/);
+assert.notEqual(cli('debug','seek').status,0);
+assert.notEqual(cli('debug','series').status,0,'series is interactive only');
 assert.match(cli('--help').stdout, /\.\/tv debug stream/);
 assert.match(cli('--help').stdout, /\.\/tv deploy/);
 for (const args of [['deploy'], ['deploy','--dry-run'], ['connect'], ['debug','stream']]) {
@@ -162,6 +166,11 @@ const video = {
   mozDecodedFrames:311, getVideoPlaybackQuality:()=>({droppedVideoFrames:2}),
   src:'https://synthetic-sensitive', buffered:{length:2,start:i=>[10,30][i],end:i=>[15,50][i]}
 };
+const refused = simulate({version:'0.6.7'});
+await refused.run('debug series','nein','debug seek','nein','status','quit');
+assert.ok(refused.logs.some(l=>l.includes('1.800') && l.includes('1.980 s / 1.408 MiB') && l.includes('Vorlauf sichtbar und stumm')));
+assert.ok(refused.logs.some(l=>l.includes('START')));
+assert.equal(refused.writes.length,0);
 const direct = simulate({once:'debug stream',videos:[video]});
 await direct.run();
 assert.deepEqual(direct.writes,['getAppActor','evaluateJS']);

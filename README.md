@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand:** Auf dem Panasonic ist **0.6.4** installiert. Beim temporären Test mit **0.6.6** liefen vier automatische Quellenwechsel durch. Bei 4:07,88 kam die letzte Messung vor einem schwarzen Bildschirm. Beim ersten temporären Test mit **0.6.7** stockten Bild und Ton. Im zweiten Lauf erreichte der Player nach zwölf Quellenwechseln die Zehn-Minuten-Marke. Die Filmzeit blieb vor allem bei den Wechseln zurück. Nahtlose Wiedergabe und native 4K-Ausgabe sind nicht nachgewiesen. [TV-Messungen und Grenzen](docs/journal/2026-12-22-transition-timing.md).
+**Stand (23.12.2026):** Zuletzt auf dem Panasonic installiert und geprüft: **0.6.7**. Beim Standardplayer unterbrechen regelmäßige Quellenwechsel die Wiedergabe. **0.6.8** bietet zusätzlich einen kontinuierlichen Testplayer. In einem temporären Full-HD-Versuch bestätigte der Zuschauer zehn Minuten ohne Unterbrechung von Bild und Ton. Mit sichtbarem Vorlauf lief die Wiedergabe nach zwei Rücksprüngen weiter. Letzter Messwert: 29:59,60 ohne bestätigten Abschluss. Ein ganzer Film und native 4K-Ausgabe sind nicht nachgewiesen. [Messungen und Grenzen](docs/journal/2026-12-23-continuous-candidate.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -79,6 +79,54 @@ Nur im vertrauten LAN und mit Freigabe am Gerät. Alle lokalen TV-Befehle benöt
 - **Mehrere Aktionen (für KI bevorzugt):** `./tv connect` einmal starten, die Anfrage am TV bestätigen und im selben `tv>`-Prompt bleiben. Beispiel: `status` → `deploy --dry-run` → `deploy` → `debug stream` → Enter → `status` → `quit`. Nur ausdrücklich gewünschte Schritte ausführen. `./tv connect 192.168.178.63` bleibt gültig.
 - **Einzelaktion:** `./tv debug stream`, `./tv deploy --dry-run` oder `./tv deploy` öffnet jeweils eine eigene Verbindung und trennt sie danach. Auch direkt erfordert das Update die Versionsbestätigung. Bei offener Sitzung stattdessen den Befehl ohne `./tv` am Prompt eingeben.
 
+### Automatischer Vergleich (nur nach ausdrücklicher Freigabe)
+
+Eine Testserie pro Verbindung, **keine Installation**. Sie verändert die Jellyfin-Abspielposition.
+Vorher ein rolloutfreies Zeitfenster vereinbaren, laufende und wartende `main`-Workflows sowie
+andere Debugger-Verbindungen ausschließen. Auf dem Mac die Sitzung mit
+`/usr/bin/caffeinate -i ./tv connect` öffnen. Keine zweite Verbindung aufbauen.
+
+1. In Jellyfin TV 0.6.7 oder 0.6.8 die gewünschte Titelseite öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
+2. Im `tv>`-Prompt `debug series` eingeben. Den am TV sichtbaren Titel prüfen und am Prompt mit `START` bestätigen.
+3. Der geprüfte lokale Player spielt zweimal ab Anfang: erst mit 32-MiB-Quellenwechseln, dann kontinuierlich mit Worker. Ziel jeweils 180 Filmsekunden, höchstens 210 Sekunden Laufzeit, 8 MiB je Fragment und 128 MiB an MSE übergebene Daten je Lauf. Kein Rücksprung. Bild und Ton separat beurteilen.
+4. **Enter bricht ab**, ebenso eine an den Player weitergereichte Fernbedienungstaste. Ohne Messkontakt beendet ein TV-Timer den Lauf nach 12 Sekunden, sofern die App noch reagiert. Keine automatische Neuverbindung. Nach der Serie die Sitzung mit `quit` schließen.
+
+Die CLI prüft den privaten App-Speicher (Start unter 80 MiB, Abbruch ab 208 MiB)
+und fragt über `gh` vor jedem Start und alle 60 Messintervalle nach aktiven
+`main`-Workflows. Das sperrt keine parallelen Rollouts. Lauf zwei setzt die
+Rückkehr zur selben Titelseite ohne Video und 20 Sekunden Nachmessung voraus.
+Das 2160p-Profil ist kein Nachweis für native 4K-Ausgabe.
+
+**Alternativ: `debug seek`** statt `debug series` für einen einzelnen,
+ausdrücklich freigegebenen Langzeittest mit Worker. Bei etwa 84 s löst die
+Messung einmal die Linkstaste aus. Wie im kontinuierlichen Testplayer bleibt das
+Videoelement während des Vorlaufs **sichtbar und stumm**. Ab etwa 72 s
+können daher Bilder vor dem Sprungziel von etwa 74 s zu sehen sein.
+Bei `Freigabe` stellt die App den vorherigen Tonzustand wieder her und
+meldet den Fortschritt. Das belegt keine tatsächliche Bild- oder Tonausgabe.
+Abbruch bei verlorenem Puffer, bei mehr als 1 s
+Zielüberschreitung oder wenn die üblichen Schutzgrenzen greifen.
+Ziel: Filmposition 30:00, maximal 33 Minuten Laufzeit und 1.408 MiB
+an MSE übergebene Daten. Kein zweiter Start.
+
+Beim Rücksprung bleibt die angezeigte Filmposition zunächst auf dem Ziel.
+`lokal` misst unabhängig davon `video.currentTime` in Millisekunden ab der
+jeweiligen Quelle. Beispiel: `Basis 72000 ms` und `lokal 200 ms` entsprechen
+72,20 s im Film, auch wenn als Ziel 74,20 s angezeigt wird.
+`timeupdate` nennt die Anzahl seit dem Quellenwechsel, die lokale Videozeit
+beim letzten Ereignis und dessen Alter. `—` bedeutet: noch kein Ereignis.
+„Player nicht bereit“ bezieht sich auf den Zeitpunkt des Ereignisses.
+Bei einem Stopp wird die Uhr vor dem Entfernen des Videos ausgelesen.
+Sie belegt weder ausgegebene Einzelbilder noch hörbaren Ton.
+
+Bei `debug series` und `debug seek` nennt die CLI den Abbruchgrund:
+
+- `limit-total`: Der nächste Teil überschreitet das Datenbudget des Laufs.
+  Die CLI zeigt seine Größe und die noch verfügbaren Bytes. Das ist kein RAM-Limit.
+- `limit-part`: Ein einzelner Download überschreitet 8 MiB.
+- `limit-window`: Der nächste Teil würde das geschätzte 104-MiB-Pufferfenster überschreiten.
+- `worker-failure`: Die Übergabe an den Worker oder ihre Bestätigung ist fehlgeschlagen.
+
 ## Vorhandene TV-App aktualisieren
 
 **Nur nach ausdrücklicher Freigabe am Gerät.** Die CLI kann ausschließlich die bereits bekannte, entfernbare App auf dem vorgesehenen TV aktualisieren – keine Erstinstallation, Deinstallation oder beliebigen ZIPs.
@@ -121,6 +169,8 @@ Mit App und CLI ab 0.6.5 zeigt die Diagnose zusätzlich den letzten automatische
 
 - HTTPS-Jellyfin-Adresse eingeben, mit Passwort oder Quick Connect anmelden. Ein eigenes TV-Konto ohne Administratorrechte verwenden.
 - **Pfeile** wählen Felder/Titel, **OK** öffnet bzw. aktiviert. In Textfeldern beendet OK oder Zurück die Eingabe, ohne das Formular abzusenden.
+- Ab 0.6.8 mit Worker- und Blob-Unterstützung: Auf der Titelseite neben **Qualität** mit **OK** von **Player: Standard** zu **Player: Kontinuierlich (Test)** wechseln. Nochmal **OK** schaltet zurück. Die Wahl gilt auch für weitere Titel, aber nur bis zur nächsten Anmeldung oder zum Neustart.
+- Im Testplayer können beim Rücksprung kurz Bilder vor dem Ziel ohne Ton erscheinen. Bei Worker- oder Puffergrenzen kann der Player auf den Standardweg zurückfallen. Das ändert die gewählte Qualität nicht.
 - Im Player: **OK** pausiert, **←/→** springen zehn Sekunden, **↓** öffnet das Menü, **Zurück/Stop** beendet.
 - Die Oberfläche lässt 6 % Rand für TV-Beschnitt. Auf der Startseite beginnt der Fokus bei den Bibliotheken. ↑ führt zur Kopfzeile mit Suche, Server und Abmelden.
 - Unter **Qualität** auf der Detailseite oder im Player-Menü zwischen **Auto · höchste Qualität** (Standard), **1080p**, **720p** und **4K · 2160p** wechseln. Auto bevorzugt 2160p, dann 1080p, dann 720p anhand der MSE-Meldung des Browsers. Bei Decoder-/Pufferfehlern steigt es höchstens zweimal ab; eine feste Auswahl wird nicht automatisch geändert. Bestehende feste Einstellungen bleiben erhalten. Im Menü stehen Auto-Zielstufe und tatsächlich dekodierte Auflösung.

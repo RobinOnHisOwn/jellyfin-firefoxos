@@ -11,7 +11,7 @@ export function validateManifest(manifest) {
   return manifest.version;
 }
 
-export const commands = 'status  |  debug stream  |  deploy --dry-run  |  deploy  |  help  |  quit';
+export const commands = 'status  |  debug stream  |  debug series  |  debug seek  |  deploy --dry-run  |  deploy  |  help  |  quit';
 
 function actor(name) {
   if (typeof name !== 'string' || !name || name === 'root') throw Error('TV-Dienst fehlt.');
@@ -40,7 +40,7 @@ async function inspect(call) {
   if (!/^34\.\d+$/.test(value?.geckoversion) || !/viera/i.test(value?.useragent)) {
     throw Error('Kein bekanntes Viera-Gerät mit Gecko 34.');
   }
-  return {apps, version:await installed(call, apps), active:await running(call, apps)};
+  return {apps, device:tabs.deviceActor, memory:tabs.memoryActor, version:await installed(call, apps), active:await running(call, apps)};
 }
 
 // Fixed ES5 probe: never read URLs from the video, page text or credentials.
@@ -190,10 +190,25 @@ export async function deployMain(call, pkg, log, pause, checkHead) {
 }
 
 export async function runSession(call, ask, check, log, pause, once) {
+  let seriesUsed = false;
   if (!once) log(commands);
   do {
     const command = once ?? (await ask('tv> ')).trim();
     if (command === 'quit') return;
+    if (!once && (command === 'debug series' || command === 'debug seek')) {
+      const seek = command === 'debug seek';
+      if (seriesUsed) { log('Testserie bereits verbraucht.'); continue; }
+      log(seek ? 'Doku ab Anfang · 4K-Profil · Worker · Vorlauf sichtbar und stumm · 84 → 74 s, weiter bis 1.800 s (max. 1.980 s / 1.408 MiB).' :
+        'Aktuelle Doku ab Anfang · 4K-Profil · Referenz und Worker je 180 s (max. 210 s / 128 MiB je Lauf).');
+      log('Ändert die Jellyfin-Abspielposition. Nur im vereinbarten rolloutfreien Zeitfenster starten.');
+      if (await ask('Testserie mit START bestätigen: ') !== 'START') continue;
+      seriesUsed = true;
+      const before = await inspect(call);
+      if (!before.active || !['0.6.7','0.6.8'].includes(before.version)) throw Error('Jellyfin TV 0.6.7 oder 0.6.8 öffnen.');
+      const {runSeries} = await import('./series.mjs');
+      if (await runSeries(call, before, manifestURL, ask, log, pause, {seek}) === 'quit') return;
+      continue;
+    }
     if (!['status','debug stream','deploy --dry-run','deploy'].includes(command)) {
       log(commands);
       continue;

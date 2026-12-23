@@ -174,6 +174,15 @@
     press('Enter'); check(/4K.*2160p/.test(document.activeElement.textContent), 'select 4K');
     press('Enter'); check(/Auto/.test(document.activeElement.textContent), 'select Auto');
     press('Enter'); check(/1080p/.test(document.activeElement.textContent), 'select 1080p');
+    press('ArrowRight');
+    var mode = document.activeElement;
+    check(mode.textContent === 'Player: Standard', 'standard player selected by default');
+    selected(mode);
+    press('Enter');
+    check(document.activeElement === mode && mode.textContent === 'Player: Kontinuierlich (Test)', 'opt in without losing focus');
+    check(mode.getBoundingClientRect().right <= innerWidth && mode.getBoundingClientRect().bottom <= innerHeight, 'test mode visible');
+    press('Enter'); check(mode.textContent === 'Player: Standard', 'opt out');
+    press('ArrowLeft'); check(document.activeElement.id === 'quality', 'return to quality');
     press('ArrowLeft'); check(document.activeElement.id === 'play', 'return to play');
     press('Enter');
     if (document.querySelector('.player video')) {
