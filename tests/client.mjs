@@ -7,6 +7,8 @@ const document={activeElement:null,getElementById:el,createElement:tag=>{const i
 function XHR(){this.headers={};}
 XHR.prototype.open=function(method,url){this.method=method;this.url=url;};XHR.prototype.setRequestHeader=function(k,v){this.headers[k]=v;};XHR.prototype.send=function(data){this.data=data;};
 const window={XMLHttpRequest:XHR,localStorage:{getItem:k=>fs.has(k)?fs.get(k):null,setItem:(k,v)=>fs.set(k,v),removeItem:k=>fs.delete(k)},addEventListener(k,fn){listeners[k]=fn;},innerHeight:1080,setTimeout,clearTimeout,location:{reload(){}},devicePixelRatio:1};
+window.Worker=class {};
+window.Blob=Blob;
 const context={window,document,navigator:{userAgent:'test'},console,JSON,Error,encodeURIComponent,isFinite,Date,setTimeout,clearTimeout,URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},MediaSource:undefined};
 const app=process.env.JELLYFIN_TEST_APP || new URL('../app/',import.meta.url);
 const source=file=>readFileSync(typeof app==='string'?app+'/'+file:new URL(file,app),'utf8');
@@ -176,8 +178,6 @@ assert.ok(reqs.every(r=>!/(private-ticket|quick-token|123456|[?&]secret=)/i.test
 assert.deepEqual([...fs.values()],[JSON.stringify({server:base,token:'quick-token'})]);
 window.setTimeout=setTimeout; window.clearTimeout=clearTimeout;
 const item={Id:'abc123', Type:'Episode', SeriesId:'series1', Name:'Demo', UserData:{PlaybackPositionTicks:120000000}};
-window.Worker=class {};
-window.Blob=Blob;
 reply(reqs.find(r=>r.url.startsWith(base+'/UserItems/Resume')),200,{Items:[item]});
 find(elements.root,n=>n.className==='card').click();
 const play=()=>find(elements.root,n=>n.id==='play');
@@ -232,23 +232,23 @@ function startVideo(){
   assert.equal(params.get('level'),'40');
   assert.equal(params.get('maxFramerate'),'30');
 }
-// The session opt-in must reach both launch buttons without changing saved preferences.
+// Both launch buttons follow the session mode, not the saved quality preference.
 const launches=[];
 const originalPlayer=window.JellyfinPlayer;
 window.JellyfinPlayer=(...args)=>{
   launches.push([args[2],args[6].continuous]);
   return originalPlayer(...args);
 };
-assert.ok(button('Player: Standard'));
+assert.ok(button('Player: Kontinuierlich (Test)'), 'continuous playback is the default');
 play().click();key(461,'Back');
-button('Player: Standard').click();
+button('Von vorn').click();key(461,'Back');
+button('Player: Kontinuierlich (Test)').click();
 quality().click();
 assert.equal(JSON.parse(fs.get('jellyfin.playback')).continuous,undefined);
 button('Von vorn').click();key(461,'Back');
 play().click();key(461,'Back');
-button('Player: Kontinuierlich (Test)').click();
-play().click();key(461,'Back');
-assert.deepEqual(launches,[[12,false],[0,true],[12,true],[12,false]]);
+assert.ok(button('Player: Klassisch'));
+assert.deepEqual(launches,[[12,true],[0,true],[0,false],[12,false]]);
 window.JellyfinPlayer=originalPlayer;
 quality().click();
 key(13,'Enter');

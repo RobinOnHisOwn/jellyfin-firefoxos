@@ -8,6 +8,7 @@
   var quickExpiry = null;
   var player = null;
   var playback;
+  var supportsContinuous = typeof window.Worker === 'function' && typeof window.Blob === 'function';
   var images = [];
   var searchTimer;
 
@@ -39,7 +40,7 @@
       rate: [0.5, 0.75, 1, 1.25, 1.5, 2].indexOf(saved.rate) >= 0 ? saved.rate : 1,
       zoom: [1.25, 1.5].indexOf(saved.zoom) >= 0 ? saved.zoom : 1,
       after: ['Wiederholen', 'Nächste Folge'].indexOf(saved.after) >= 0 ? saved.after : 'Stopp',
-      continuous: false,
+      continuous: supportsContinuous,
       muted: false
     };
     home();
@@ -488,12 +489,12 @@
           if (!rememberPlayback()) text('message', 'Einstellung gilt nur bis zum Neustart.');
         };
         content.appendChild(quality);
-        if (typeof window.Worker === 'function' && typeof window.Blob === 'function') {
-          var standard = 'Player: Standard', experimental = 'Player: Kontinuierlich (Test)';
-          var mode = node('button', 'button', playback.continuous ? experimental : standard);
+        if (supportsContinuous) {
+          var classic = 'Player: Klassisch', experimental = 'Player: Kontinuierlich (Test)';
+          var mode = node('button', 'button', playback.continuous ? experimental : classic);
           mode.onclick = function () {
             playback.continuous = !playback.continuous;
-            mode.textContent = playback.continuous ? experimental : standard;
+            mode.textContent = playback.continuous ? experimental : classic;
           };
           content.appendChild(mode);
         }
