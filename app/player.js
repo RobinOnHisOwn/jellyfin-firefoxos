@@ -147,7 +147,6 @@
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
     var state = '', progressTimer, pollMs, observed = null, stalledMs = 0, lastGap = null, gapAttempts = 0;
     var appended = 0, appending = false, pendingStart = false, initBytes = null, handoff = null;
-    // Use the reference path unless the viewer explicitly opts into the test player.
     var candidate = selection.continuous === true && typeof root.Worker === 'function' && typeof root.Blob === 'function';
     var continuous = candidate;
     var worker, script, ackTimer, spent, batch = 0;

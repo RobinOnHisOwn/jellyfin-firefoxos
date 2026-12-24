@@ -287,7 +287,7 @@ test('stop with a pending worker acknowledgement ignores the late reply',()=>{
   assert.equal(f.finished.length,1);assert.equal(f.requests.length,count+1);
   assert.equal(f.workers.size+f.scripts.size+f.active.size+f.timers.size,0);
 });
-test('normal playback keeps the bounded reference even on a worker-capable TV',()=>{
+test('choosing the classic player keeps the bounded reference even on a worker-capable TV',()=>{
   const f=fixture({worker:true,continuous:false});f.settle();f.advance(20.1);
   assert.equal(f.medias[0].readyState,'ended');assert.deepEqual(f.transfers,[]);
   f.player.stop();

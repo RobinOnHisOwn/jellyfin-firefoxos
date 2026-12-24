@@ -171,6 +171,10 @@ await refused.run('debug series','nein','debug seek','nein','status','quit');
 assert.ok(refused.logs.some(l=>l.includes('1.800') && l.includes('1.980 s / 1.408 MiB') && l.includes('Vorlauf sichtbar und stumm')));
 assert.ok(refused.logs.some(l=>l.includes('START')));
 assert.equal(refused.writes.length,0);
+// The current release must reach actor inspection; the simulator has no memory actor.
+const seriesTV = simulate({version:manifest.version});
+await assert.rejects(seriesTV.run('debug series','START'),/App-Diagnose nicht verfügbar/);
+assert.deepEqual(seriesTV.writes,['getAppActor']);
 const direct = simulate({once:'debug stream',videos:[video]});
 await direct.run();
 assert.deepEqual(direct.writes,['getAppActor','evaluateJS']);

@@ -59,6 +59,7 @@ function qualityFor(userId,height){
   s.reply(s.requests[0],200,{Id:'u1'});
   s.reply(s.requests.find(r=>r.url.includes('/UserItems/Resume')),200,{Items:[{Name:'Demo',Type:'Movie',Id:'abc'}]});
   s.find(n=>n.className==='card').click();
+  assert.equal(s.find(n=>n.textContent.startsWith('Player:')),null,'no player switch without Worker and Blob');
   return s.find(n=>n.id==='quality').textContent;
 }
 assert.match(qualityFor('u1',720),/720p/);
