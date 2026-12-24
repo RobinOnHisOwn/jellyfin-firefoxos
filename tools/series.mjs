@@ -119,7 +119,7 @@ function arm(root, install, token, plan) {
         return {open:function () { finish('Teststart abgelehnt.'); }};
       }
       itemId = item.Id;
-      selection.continuous = plan.seek || index === 2;
+      env.reference = !plan.seek && index === 1;
       var view = env.TVControls(client, item, 0, screen, node, prefs, selection, function (error) {
         stream = null;
         root.clearTimeout(deadline);
@@ -209,10 +209,12 @@ function instrument(seek) {
   insert('if (!appending) { pump(); return; }', 'if (!appending) { root.unrelated(); pump(); return; }');
   insert('reveal();\n        show(', 'root.reveal(origin + video.currentTime); reveal();\n        show(');
   insert('batch += size;', 'root.acknowledged(); batch += size;');
-  insert('event.loaded > bufferLimit', 'event.loaded > partLimit');
-  insert('bytes.byteLength > bufferLimit)', 'bytes.byteLength > partLimit)');
-  insert('if (continuous) useReference();', "if (continuous) { stop('Pufferfenster überschritten.'); return; }");
-  insert('useReference();\n        } else {', "stop('Worker-Transfer fehlgeschlagen.'); return;\n        } else {");
+  // The bounded comparison exists only in this isolated diagnostic, never in the app.
+  insert('function fitsBuffer(size) {', `function fitsBuffer(size) {
+      if (root.reference) return appended + size <= 32 * MiB;`);
+  insert('if (part) {', 'if (part && !root.reference) {');
+  insert('if (!fitsBuffer(bytes.byteLength)) {', `if (!fitsBuffer(bytes.byteLength)) {
+            if (!root.reference) { stop('Pufferfenster überschritten.'); return; }`);
   return src + '\n' + readFileSync(new URL('../app/controls.js', import.meta.url), 'utf8');
 }
 
