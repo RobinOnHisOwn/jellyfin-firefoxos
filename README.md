@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand (24.12.2026):** Mit **0.6.9** ist der kontinuierliche Testplayer auf Geräten mit Worker und Blob voreingestellt. Er soll die regelmäßigen Unterbrechungen beim Quellenwechsel des klassischen Players vermeiden. In einem temporären Full-HD-Versuch bestätigte der Zuschauer zehn Minuten ohne Unterbrechung von Bild und Ton. Mit sichtbarem Vorlauf lief die Wiedergabe nach zwei Rücksprüngen weiter. Letzter Messwert: 29:59,60 ohne bestätigten Abschluss. Ein ganzer Film und native 4K-Ausgabe sind nicht nachgewiesen. [Messungen und Grenzen](docs/journal/2026-12-23-continuous-candidate.md).
+**Stand (24.12.2026):** Ab **0.6.10** gibt es in der App nur noch den kontinuierlichen Player. Bei vollem Pufferfenster wechselt er die Medienquelle, ohne dauerhaft auf kleinere Puffer zurückzufallen. Dabei kann die Wiedergabe kurz stocken. Die Version wurde noch nicht am TV geprüft. Ein ganzer Film ohne Unterbrechung und native 4K-Ausgabe sind nicht nachgewiesen. [Bisherige Messungen](docs/journal/2026-12-23-continuous-candidate.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -86,9 +86,9 @@ Vorher ein rolloutfreies Zeitfenster vereinbaren, laufende und wartende `main`-W
 andere Debugger-Verbindungen ausschließen. Auf dem Mac die Sitzung mit
 `/usr/bin/caffeinate -i ./tv connect` öffnen. Keine zweite Verbindung aufbauen.
 
-1. In Jellyfin TV 0.6.7, 0.6.8 oder 0.6.9 die gewünschte Titelseite öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
+1. In Jellyfin TV 0.6.7 bis 0.6.10 die gewünschte Titelseite öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
 2. Im `tv>`-Prompt `debug series` eingeben. Den am TV sichtbaren Titel prüfen und am Prompt mit `START` bestätigen.
-3. Der geprüfte lokale Player spielt zweimal ab Anfang: erst mit 32-MiB-Quellenwechseln, dann kontinuierlich mit Worker. Ziel jeweils 180 Filmsekunden, höchstens 210 Sekunden Laufzeit, 8 MiB je Fragment und 128 MiB an MSE übergebene Daten je Lauf. Kein Rücksprung. Bild und Ton separat beurteilen.
+3. Die CLI spielt zweimal ab Anfang: erst mit einer nur für diesen Vergleich eingebauten 32-MiB-Grenze ohne Worker-Transfer, dann kontinuierlich mit Worker. Ziel jeweils 180 Filmsekunden, höchstens 210 Sekunden Laufzeit, 8 MiB je Fragment und 128 MiB an MSE übergebene Daten je Lauf. Kein Rücksprung. Bild und Ton separat beurteilen.
 4. **Enter bricht ab**, ebenso eine an den Player weitergereichte Fernbedienungstaste. Ohne Messkontakt beendet ein TV-Timer den Lauf nach 12 Sekunden, sofern die App noch reagiert. Keine automatische Neuverbindung. Nach der Serie die Sitzung mit `quit` schließen.
 
 Die CLI prüft den privaten App-Speicher (Start unter 80 MiB, Abbruch ab 208 MiB)
@@ -99,7 +99,7 @@ Das 2160p-Profil ist kein Nachweis für native 4K-Ausgabe.
 
 **Alternativ: `debug seek`** statt `debug series` für einen einzelnen,
 ausdrücklich freigegebenen Langzeittest mit Worker. Bei etwa 84 s löst die
-Messung einmal die Linkstaste aus. Wie im kontinuierlichen Testplayer bleibt das
+Messung einmal die Linkstaste aus. Wie im Player bleibt das
 Videoelement während des Vorlaufs **sichtbar und stumm**. Ab etwa 72 s
 können daher Bilder vor dem Sprungziel von etwa 74 s zu sehen sein.
 Bei `Freigabe` stellt die App den vorherigen Tonzustand wieder her und
@@ -169,8 +169,8 @@ Mit App und CLI ab 0.6.5 zeigt die Diagnose zusätzlich den letzten automatische
 
 - HTTPS-Jellyfin-Adresse eingeben, mit Passwort oder Quick Connect anmelden. Ein eigenes TV-Konto ohne Administratorrechte verwenden.
 - **Pfeile** wählen Felder/Titel, **OK** öffnet bzw. aktiviert. In Textfeldern beendet OK oder Zurück die Eingabe, ohne das Formular abzusenden.
-- Ab 0.6.9 startet jede Sitzung mit **Player: Kontinuierlich (Test)**. Auf der Titelseite neben **Qualität** wechselt **OK** zu **Player: Klassisch** und wieder zurück. Die Wahl gilt bis zur nächsten Anmeldung oder zum Neustart. Fehlt Worker oder Blob, läuft nur der klassische Player ohne Umschalter.
-- Im Testplayer können beim Rücksprung kurz Bilder vor dem Ziel ohne Ton erscheinen. Bei Worker- oder Puffergrenzen kann der Player auf den klassischen Player zurückfallen. Das ändert die gewählte Qualität nicht.
+- **Fortsetzen** und **Von vorn** verwenden denselben Player. Bei Rücksprüngen können kurz Bilder vor dem Ziel ohne Ton erscheinen.
+- Der Player benötigt Worker und Blob. Bei fehlgeschlagener Worker-Übertragung oder Segmenten über 8 MiB bricht er mit einer Fehlermeldung ab. Der automatische Qualitätswechsel bei Decoderproblemen bleibt davon unabhängig.
 - Im Player: **OK** pausiert, **←/→** springen zehn Sekunden, **↓** öffnet das Menü, **Zurück/Stop** beendet.
 - Die Oberfläche lässt 6 % Rand für TV-Beschnitt. Auf der Startseite beginnt der Fokus bei den Bibliotheken. ↑ führt zur Kopfzeile mit Suche, Server und Abmelden.
 - Unter **Qualität** auf der Detailseite oder im Player-Menü zwischen **Auto · höchste Qualität** (Standard), **1080p**, **720p** und **4K · 2160p** wechseln. Auto bevorzugt 2160p, dann 1080p, dann 720p anhand der MSE-Meldung des Browsers. Bei Decoder-/Pufferfehlern steigt es höchstens zweimal ab; eine feste Auswahl wird nicht automatisch geändert. Bestehende feste Einstellungen bleiben erhalten. Im Menü stehen Auto-Zielstufe und tatsächlich dekodierte Auflösung.

@@ -7,7 +7,10 @@ const document={activeElement:null,getElementById:el,createElement:tag=>{const i
 function XHR(){this.headers={};}
 XHR.prototype.open=function(method,url){this.method=method;this.url=url;};XHR.prototype.setRequestHeader=function(k,v){this.headers[k]=v;};XHR.prototype.send=function(data){this.data=data;};
 const window={XMLHttpRequest:XHR,localStorage:{getItem:k=>fs.has(k)?fs.get(k):null,setItem:(k,v)=>fs.set(k,v),removeItem:k=>fs.delete(k)},addEventListener(k,fn){listeners[k]=fn;},innerHeight:1080,setTimeout,clearTimeout,location:{reload(){}},devicePixelRatio:1};
-window.Worker=class {};
+window.Worker=class {
+  postMessage(data,transfer){this.onmessage({data:structuredClone(data,{transfer}).byteLength});}
+  terminate(){}
+};
 window.Blob=Blob;
 const context={window,document,navigator:{userAgent:'test'},console,JSON,Error,encodeURIComponent,isFinite,Date,setTimeout,clearTimeout,URL:{createObjectURL(){return 'blob:test';},revokeObjectURL(){}},MediaSource:undefined};
 const app=process.env.JELLYFIN_TEST_APP || new URL('../app/',import.meta.url);
@@ -206,6 +209,7 @@ window.MediaSource=class {
   static isTypeSupported(mime){mediaMime=mime;return true;}
   constructor(){media=this;this.readyState='open';}
   addEventListener(name,fn){this[name]=fn;}
+  removeEventListener(name,fn){if(this[name]===fn)delete this[name];}
   addSourceBuffer(){
     return sourceBuffer={addEventListener(name,fn){this[name]=fn;},appendBuffer(b){assert.ok(b.byteLength);},remove(a,b){this.removed=[a,b];}};
   }
@@ -232,23 +236,19 @@ function startVideo(){
   assert.equal(params.get('level'),'40');
   assert.equal(params.get('maxFramerate'),'30');
 }
-// Both launch buttons follow the session mode, not the saved quality preference.
+// The same player handles both launch buttons; there is no legacy selector.
 const launches=[];
 const originalPlayer=window.JellyfinPlayer;
 window.JellyfinPlayer=(...args)=>{
   launches.push([args[2],args[6].continuous]);
   return originalPlayer(...args);
 };
-assert.ok(button('Player: Kontinuierlich (Test)'), 'continuous playback is the default');
+assert.ok(!find(elements.root,n=>n.textContent.startsWith('Player:')));
 play().click();key(461,'Back');
 button('Von vorn').click();key(461,'Back');
-button('Player: Kontinuierlich (Test)').click();
 quality().click();
 assert.equal(JSON.parse(fs.get('jellyfin.playback')).continuous,undefined);
-button('Von vorn').click();key(461,'Back');
-play().click();key(461,'Back');
-assert.ok(button('Player: Klassisch'));
-assert.deepEqual(launches,[[12,true],[0,true],[0,false],[12,false]]);
+assert.deepEqual(launches,[[12,undefined],[0,undefined]]);
 window.JellyfinPlayer=originalPlayer;
 quality().click();
 key(13,'Enter');
@@ -314,19 +314,21 @@ assert.equal(reqs.at(-1).url,base+'/Sessions/Playing');
 assert.equal(JSON.parse(reqs.at(-1).data).PositionTicks,120000000);
 reply(reqs.at(-1),204,null);
 key(13,'Enter');assert.equal(video.paused,true);key(179,'MediaPlayPause');assert.equal(video.paused,false);
-video.buffered={length:1,start:()=>12,end:()=>32};
-key(39,'ArrowRight');assert.equal(video.currentTime,22);key(37,'ArrowLeft');assert.equal(video.currentTime,12);
+video.buffered={length:1,start:()=>12,end:()=>40};
+key(39,'ArrowRight');assert.equal(video.currentTime,22);
 const inFlight=reqs.find(r=>r.url.includes('/4.mp4?'));
 inFlight.response=new ArrayBuffer(16);inFlight.status=200;inFlight.onload();
 const count=reqs.length;
 sourceBuffer.updateend();
 assert.equal(reqs.length,count,'stop buffering at 16+ seconds ahead');
-key(37,'ArrowLeft');assert.equal(video.currentTime,2);
-assert.deepEqual(sourceBuffer.removed,[0,80],'discard stale range on unbuffered seek');
-sourceBuffer.updateend();
-assert.match(reqs.at(-1).url,/\/0\.mp4\?/);
+key(37,'ArrowLeft');
+assert.equal(video.currentTime,22,'no native backward seek');
+assert.equal(sourceBuffer.removed,undefined,'never discard unplayed data with remove()');
+assert.equal(video.muted,true);
 key(27,'Escape');assert.equal(document.activeElement,play());assert.ok(revoked);
-assert.ok(reqs.some(r=>r.url.endsWith('/Sessions/Playing/Stopped')&&JSON.parse(r.data).PlaySessionId==='1234'));
+const rewindStop=JSON.parse(reqs.find(r=>r.url.endsWith('/Sessions/Playing/Stopped')).data);
+assert.equal(rewindStop.PlaySessionId,'1234');
+assert.equal(rewindStop.PositionTicks,120000000,'report the rewind target while waiting for sourceclose');
 assert.ok(reqs.some(r=>r.method==='DELETE'&&/ActiveEncodings.*playSessionId=1234/.test(r.url)));
 assert.ok(reqs.every(r=>!/(quick-token|api_key)/i.test(r.url)));
 assert.ok(reqs.filter(r=>r.url.startsWith(base+'/Videos/')).every(r=>r.headers.Authorization.includes('quick-token')));
@@ -393,8 +395,8 @@ key(37,'ArrowLeft');assert.match(document.activeElement.textContent,/4K.*2160p/)
 key(27,'Escape');
 assert.equal(video.paused,false);assert.equal(find(elements.root,n=>n.tagName==='VIDEO'),video);
 choose('Kapitel');assert.equal(video.currentTime,20);
-video.currentTime=24;menuRow('Kapitel');key(13,'Enter');
-assert.equal(video.currentTime,20,'selecting current chapter returns to its beginning');
+menuRow('Kapitel');key(13,'Enter');
+assert.equal(video.currentTime,20,'selecting the current chapter at its start');
 choose('Position');assert.equal(video.currentTime,24);
 video.currentTime=20;
 choose('Tempo');assert.equal(video.playbackRate,1.25);
@@ -483,7 +485,7 @@ const failed4k=video, releasedBefore=revoked;
 video.error={code:3};video.onerror();
 const lower=reqs.at(-1);
 assert.ok(reqs.some(r=>r.method==='DELETE'&&r.url.includes('/Videos/ActiveEncodings')));
-assert.equal(revoked,releasedBefore+1,'release old buffer before falling back');
+assert.equal(revoked,releasedBefore+2,'release Worker and media URLs before falling back');
 assert.equal(JSON.parse(lower.data).MediaSourceId,'abc123');
 failed4k.onerror();assert.equal(reqs.at(-1),lower,'late error cannot repeat fallback');
 reply(lower,200,info);

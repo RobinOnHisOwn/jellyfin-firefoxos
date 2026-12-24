@@ -2,7 +2,6 @@
   'use strict';
   var ticks = 10000000;
   var MiB = 1024 * 1024;
-  var bufferLimit = 32 * MiB;
   var partLimit = 8 * MiB;
   var windowLimit = 104 * MiB;
   var batchLimit = 16 * MiB;
@@ -145,14 +144,11 @@
     var playlist, media, buffer, url, pending, watchdog, hide, retryTimer;
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
-    var state = '', progressTimer, pollMs, observed = null, stalledMs = 0, lastGap = null, gapAttempts = 0;
+    var state = '', progressTimer, pollMs, observed = null, stalledMs = 0;
     var appended = 0, appending = false, pendingStart = false, initBytes = null, handoff = null;
-    var candidate = selection.continuous === true && typeof root.Worker === 'function' && typeof root.Blob === 'function';
-    var continuous = candidate;
     var worker, script, ackTimer, spent, batch = 0;
     var first = 0, retired = 0;
     function fitsBuffer(size) {
-      if (!continuous) return appended + size <= bufferLimit;
       // Credit whole fragments only when the device still covers the playhead.
       var ranges = video.buffered, time = video.currentTime;
       if (ranges.length === 1 && ranges.start(0) <= time && time < ranges.end(0)) {
@@ -165,10 +161,6 @@
         }
       }
       return appended - retired + size <= windowLimit;
-    }
-    function useReference() {
-      continuous = false;
-      disposeWorker();
     }
     function disposeWorker() {
       root.clearTimeout(ackTimer);
@@ -188,12 +180,11 @@
         settled = true;
         root.clearTimeout(ackTimer);
         if (!event || event.data !== size || bytes.byteLength !== 0) {
-          useReference();
-        } else {
-          worker.onmessage = worker.onerror = null;
-          batch += size;
-          if (batch === batchLimit) disposeWorker();
+          stop('Worker-Transfer fehlgeschlagen.'); return;
         }
+        worker.onmessage = worker.onerror = null;
+        batch += size;
+        if (batch === batchLimit) disposeWorker();
         updated();
       }
       if (batch + size > batchLimit) disposeWorker();
@@ -249,7 +240,7 @@
       keepPaused = paused;
       initialized = busy = appending = pendingStart = false; next = -1;
       root.clearTimeout(progressTimer); progressTimer = null;
-      observed = lastGap = null; stalledMs = gapAttempts = 0;
+      observed = null; stalledMs = 0;
       var rate = video.playbackRate;
       video.defaultPlaybackRate = rate;
       // Gecko queues sourceclose during load(). Do not attach in the same teardown call.
@@ -304,11 +295,11 @@
       var time = video.currentTime, active = ready();
       if (active) sampleClock(time);
       if (!active || video.paused || video.seeking || video.ended || video.playbackRate <= 0) {
-        observed = continuous ? null : time; stalledMs = 0; return;
+        observed = null; stalledMs = 0; return;
       }
       // Gecko alternated between two frames after a seek. Keep the high-water
       // mark for continuous playback, but require identical clocks for handoffs.
-      if (observed === null || (continuous ? time > observed : time !== observed)) {
+      if (observed === null || (draining ? time !== observed : time > observed)) {
         observed = time; stalledMs = 0; return;
       }
       stalledMs += pollMs;
@@ -321,15 +312,7 @@
           var begin = video.buffered.start(i), end = video.buffered.end(i);
           if (begin <= time && time < end) return;
           if (begin <= time) continue;
-          if (continuous) { stop('Abspielposition nicht mehr im Videopuffer.'); return; }
-          // Gecko 34 can stop just before buffered data without firing waiting/error.
-          if (begin - time > 0.25 || end - begin < 0.1) return;
-          if (begin !== lastGap) { lastGap = begin; gapAttempts = 0; }
-          if (gapAttempts >= 2) { stop('Wiedergabe hängt an einer Pufferlücke.'); return; }
-          gapAttempts++;
-          video.currentTime = begin + 0.05;
-          observed = video.currentTime; stalledMs = 0;
-          return;
+          stop('Abspielposition nicht mehr im Videopuffer.'); return;
         }
       } catch (e) { stop('Videoposition nicht verfügbar.'); }
     }
@@ -421,7 +404,7 @@
         accept(data);
       }, false, type);
       if (pending && type === 'arraybuffer') pending.onprogress = function (event) {
-        if (!closed && event.loaded > bufferLimit) stop('Videosegment überschreitet Pufferlimit.');
+        if (!closed && event.loaded > partLimit) stop('Videosegment überschreitet Pufferlimit.');
       };
     }
     function seekTarget(seconds) {
@@ -446,15 +429,11 @@
       if (closed || busy || pendingStart || !buffer || buffer.updating || media.readyState === 'closed') return;
       var ranges = video.buffered, time = video.currentTime;
       try {
-        // remove() reopens an ended MediaSource. Wait for updateend before appending.
         if (seekTo !== null) {
           var requested = seekTo;
           seekTo = null;
           handoff = null;
-          if (preroll) { rebuild(requested, keepPaused, true); return; }
-          if (candidate || origin || draining) { rebuild(requested, keepPaused); return; }
-          jump(requested);
-          buffer.remove(0, media.duration);
+          rebuild(requested, keepPaused, !!preroll);
           return;
         }
         if (draining || media.readyState !== 'open') return;
@@ -472,21 +451,19 @@
         busy = true;
         loadPart(function (bytes) {
           if (!bytes || !bytes.byteLength) { stop('Leeres Videosegment.'); return; }
-          if (bytes.byteLength > bufferLimit) { stop('Videosegment überschreitet Pufferlimit.'); return; }
+          if (bytes.byteLength > partLimit) { stop('Videosegment überschreitet Pufferlimit.'); return; }
           if (seekTo !== null) { busy = false; pump(); return; }
-          if (continuous && bytes.byteLength > partLimit) useReference();
           if (!fitsBuffer(bytes.byteLength)) {
-            if (continuous) useReference();
             var time = position();
             if (target !== null || !isFinite(time) || Math.abs(time - start) < 1) {
               stop('Pufferlimit ohne Wiedergabefortschritt erreicht.'); return;
             }
             // Finish the already buffered data. Leave next at the first unappended fragment.
-            if (initBytes && initBytes.byteLength && bytes.byteLength <= partLimit) {
+            if (initBytes && initBytes.byteLength) {
               handoff = { index: next, bytes: bytes };
             }
             busy = false; draining = true;
-            // Sample faster only while draining; keep gap repair and failure budgets in ms.
+            // Sample faster only while draining; keep failure budgets in ms.
             observed = null; stalledMs = 0;
             root.clearTimeout(progressTimer); scheduleProgress();
             try { media.endOfStream(); }
@@ -504,7 +481,7 @@
             buffer.appendBuffer(bytes);
             appending = true;
             appended += bytes.byteLength;
-            if (continuous && part) {
+            if (part) {
               part.bytes = bytes.byteLength;
               spent = bytes;
             }
@@ -573,7 +550,7 @@
           });
           buffer.addEventListener('updateend', function () {
             if (currentBuffer !== buffer || buffer.updating) return;
-            // A duration change or remove() can also queue updateend during an XHR or transfer.
+            // A duration change can also queue updateend during an XHR or transfer.
             if (!appending) { pump(); return; }
             appending = false;
             updated();
@@ -585,6 +562,9 @@
       } catch (e) { stop('MediaSource nicht verfügbar.'); }
     }
     function open() {
+      if (typeof root.Worker !== 'function' || typeof root.Blob !== 'function') {
+        stop('Wiedergabe erfordert Worker und Blob.'); return;
+      }
       if (!supported(profile)) {
         stop('Gerät meldet keine MSE-Unterstützung für H.264/AAC.'); return;
       }
@@ -680,7 +660,7 @@
         var local = requested - origin;
         resetTiming(local);
         // Buffered backward seeks froze on the TV. Decode from the segment start instead.
-        if (preroll || (continuous && requested < position())) {
+        if (preroll || requested < position()) {
           if (!preroll) preroll = { muted: video.muted, visibility: video.style.visibility };
           preroll.target = requested;
           // Hidden preroll stalled at 72.20 s on the Panasonic; keep video visible until the target.
@@ -699,7 +679,6 @@
           }
         }
         keepPaused = video.paused;
-        if (!candidate && !origin && !draining) video.currentTime = requested;
         seekTo = requested;
         waiting();
         pump();
