@@ -1,6 +1,7 @@
 /* Gecko 34: size the TV interface in rem, without Grid, gap or clamp(). */
 * { box-sizing: border-box; }
-html { font: 16px/1.4 sans-serif; background: #101014; color: #f5f6fa; }
+/* D-pad focus still scrolls the document and menu programmatically. */
+html { overflow: hidden; font: 16px/1.4 sans-serif; background: #101014; color: #f5f6fa; }
 @media (min-width: 1000px) and (min-height: 600px) { html { font-size: 18px; } }
 @media (min-width: 1500px) and (min-height: 900px) { html { font-size: 22px; } }
 @media (min-width: 2400px) and (min-height: 1200px) { html { font-size: 30px; } }
@@ -48,7 +49,7 @@ input:focus { background: #fff3cd; outline-color: #ffd17a; box-shadow: none; }
 .help { border-top: 1px solid #293650; padding: .7rem 0; color: #aab6c9; font-size: .9rem; }
 
 h2 { margin: .55rem 0 .25rem .35rem; font-size: 1.25rem; font-weight: normal; }
-.row, .results { white-space: nowrap; overflow-x: auto; padding: 8px 8px 16px; }
+.row, .results { white-space: nowrap; overflow: hidden; padding: 8px 8px 16px; }
 .results > .button { margin-right: 1.3%; vertical-align: top; }
 .card {
   display: inline-block; vertical-align: top; white-space: normal; width: 15.5%; min-height: 44px;
@@ -91,10 +92,23 @@ progress::-webkit-progress-value { background: #00a4dc; }
 .player video { width: 100%; height: 100%; }
 .player .controls { position: absolute; bottom: 0; left: 0; right: 0; padding: 6vh 6%; background: linear-gradient(transparent,rgba(0,0,0,.88) 32%); font-size: 1.1rem; }
 .player .controls strong { display: block; color: #72dcff; }
+.resolution { float: right; margin-left: 1rem; padding: .15em .6em; border-radius: .3em; background: #192936; font-size: .9rem; }
 .player .controls.withMenu { display: block !important; right: 62%; }
-.player .withMenu span { display: none; }
-.player progress { width: 100%; height: .6rem; }
-.playerMenu { position: absolute; right: 6%; top: 6%; width: 55%; max-height: 88%; overflow-y: auto; padding: 1rem; background: #101927; }
+.player .controls.interactive { display: block !important; background: linear-gradient(transparent,rgba(0,0,0,.92) 22%); }
+.seekBar { display: block; width: 100%; padding: 0; margin: .25rem 0; min-height: 0; }
+.seekBar:not(:focus) { background: transparent; }
+.player progress { width: 100%; height: .55rem; vertical-align: middle; }
+.transport, .shortcuts { display: none; text-align: center; }
+.interactive .transport, .interactive .shortcuts { display: block; }
+.interactive button { min-height: 3.5rem; }
+.transport button, .shortcuts button { margin: .3rem; padding: .45em .9em; border-radius: 2rem; }
+.transport button { min-width: 4rem; }
+.shortcuts button { font-size: .95rem; }
+#togglePlayback { min-width: 7rem; font-weight: bold; }
+#togglePlayback:before { content: ''; display: inline-block; margin-right: .55em; vertical-align: -.07em; }
+#togglePlayback.play:before { border: .46em solid transparent; border-left: .76em solid currentColor; border-right: 0; }
+#togglePlayback.pause:before { width: .25em; height: .86em; border-left: .25em solid; border-right: .25em solid; }
+.playerMenu { position: absolute; right: 6%; top: 6%; width: 55%; max-height: 88%; overflow: hidden; padding: 1rem; background: #101927; }
 .playerMenu button { display: block; width: 100%; text-align: left; margin: .65rem 0; padding: .4em .8em; }
 .streamInfo, .playerMenu strong { font-size: .9rem; color: #b7c3d5; }
 .nowPlaying { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -135,5 +149,6 @@ progress::-webkit-progress-value { background: #00a4dc; }
 }
 @media (max-height: 640px) {
   .loginHint { display: none; }
-  .player .controls { font-size: 1rem; padding: .6rem; }
+  .player .controls { font-size: 1rem; padding: 6vh 6%; }
+  .interactive button { min-height: 3.2rem; padding: .35em .6em; }
 }

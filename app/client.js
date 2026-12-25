@@ -369,10 +369,10 @@
         var first = rows(libraries, 'Bibliotheken', views, 'library', function (view) { catalogue(view); });
         if (first && document.activeElement === initial) first.focus();
       });
-      fetchItems(client, current, '/UserItems/Resume', { userId: client.user.Id, limit: 12, fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
+      fetchItems(client, current, '/UserItems/Resume', { userId: client.user.Id, limit: 12, fields: 'PrimaryImageAspectRatio,Overview,MediaStreams' }, function (items) {
         rows(resume, 'Weiterschauen', items, 'resume', detail);
       });
-      fetchItems(client, current, '/Items', { userId: client.user.Id, limit: 12, recursive: true, includeItemTypes: 'Movie,Series', sortBy: 'DateCreated', sortOrder: 'Descending', fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
+      fetchItems(client, current, '/Items', { userId: client.user.Id, limit: 12, recursive: true, includeItemTypes: 'Movie,Series', sortBy: 'DateCreated', sortOrder: 'Descending', fields: 'PrimaryImageAspectRatio,Overview,MediaStreams' }, function (items) {
         rows(latest, 'Zuletzt hinzugefügt', items, '', detail);
       });
     });
@@ -392,7 +392,7 @@
     function page(offset, focusId) {
       var request = ++sequence;
       if (activeRequest) activeRequest.abort();
-      var params = { userId: client.user.Id, recursive: true, fields: 'PrimaryImageAspectRatio,Overview',
+      var params = { userId: client.user.Id, recursive: true, fields: 'PrimaryImageAspectRatio,Overview,MediaStreams',
         startIndex: offset, limit: limit, enableTotalRecordCount: true };
       if (field) {
         params.searchTerm = field.value.replace(/[\\%]/g, '');
@@ -476,10 +476,11 @@
           restart.onclick = function () { launch(client, item, 0); };
           content.appendChild(restart);
         }
-        var choices = window.TVQualities, index = 0;
+        var choices = window.TVQualitiesFor(item), index = 0;
         choices.forEach(function (q, i) { if (q.value === playback.height) index = i; });
         var quality = node('button', 'button', 'Qualität: ' + choices[index].label);
         quality.id = 'quality';
+        quality.disabled = choices.length === 1;
         quality.onclick = function () {
           index = (index + 1) % choices.length;
           playback.height = choices[index].value;
@@ -514,7 +515,7 @@
   function episodes(season) {
     authenticated(function (client, current) {
       var content = document.getElementById('content');
-      fetchItems(client, current, '/Shows/' + encodeURIComponent(season.SeriesId) + '/Episodes', { userId: client.user.Id, seasonId: season.Id, fields: 'PrimaryImageAspectRatio,Overview' }, function (items) {
+      fetchItems(client, current, '/Shows/' + encodeURIComponent(season.SeriesId) + '/Episodes', { userId: client.user.Id, seasonId: season.Id, fields: 'PrimaryImageAspectRatio,Overview,MediaStreams' }, function (items) {
         rows(content, 'Episoden · ' + season.Name, items, '', detail);
       });
     });
@@ -578,6 +579,7 @@
   document.addEventListener('keydown', function (event) {
     var key = event.key; var code = event.keyCode;
     if (player) {
+      if (event.repeat && (key === 'Enter' || code === 13)) { event.preventDefault(); return; }
       if (player.key(code, key)) event.preventDefault();
       return;
     }

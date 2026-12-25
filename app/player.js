@@ -123,25 +123,47 @@
     return Math.floor(seconds / 3600) + ':' + two(Math.floor(seconds / 60) % 60) + ':' + two(Math.floor(seconds) % 60);
   }
 
+  // Width also identifies widescreen releases with the letterbox bars cropped.
+  root.TVSourceHeight = function (item) {
+    var streams = Array.isArray(item.MediaStreams) ? item.MediaStreams : [];
+    for (var i = 0; i < streams.length; i++) {
+      var track = streams[i];
+      if (!track || track.Type !== 'Video' || track.IsExternal || track.IsAttachedPic) continue;
+      var w = track.Width, h = track.Height;
+      if (!(typeof w === 'number' && w > 0 && isFinite(w))) w = 0;
+      if (!(typeof h === 'number' && h > 0 && isFinite(h))) h = 0;
+      if (w || h) return Math.max(h, w * 9 / 16);
+    }
+    return null;
+  };
+
   root.JellyfinPlayer = function (client, item, start, video, status, finish, selection) {
     selection = selection || {};
-    var auto = selection.height === 'auto' || selection.height === undefined;
-    var available = auto ? profiles.filter(function (p) {
-      return p.height <= (selection.autoMax || 2160) && supported(p);
-    }) : [];
-    var profile = available[0] || profiles[1];
-    if (!auto) profiles.forEach(function (p) { if (p.height === selection.height) profile = p; });
-    var uhd = profile.height === 2160;
-    var mime = mimeType(profile);
+    var auto, available, profile, uhd, mime;
     var tracks = { Audio: [], Subtitle: [] };
     var base = '/Videos/' + item.Id + '/';
     var options = {
       deviceId: client.deviceId, segmentContainer: 'mp4', segmentLength: 4,
-      videoCodec: 'h264', profile: 'baseline', level: String(profile.level), maxVideoBitDepth: 8,
-      maxWidth: profile.width, maxHeight: profile.height, maxFramerate: 30, videoBitRate: profile.bitrate,
+      videoCodec: 'h264', profile: 'baseline', maxVideoBitDepth: 8, maxFramerate: 30,
       audioCodec: 'aac', maxAudioChannels: 2, audioBitRate: 128000,
       allowVideoStreamCopy: false, allowAudioStreamCopy: false, enableAutoStreamCopy: false
     };
+    function selectProfile() {
+      var limit = Math.max(720, root.TVSourceHeight(item) || 2160);
+      auto = selection.height === 'auto' || selection.height === undefined || selection.height > limit;
+      available = profiles.filter(function (p) {
+        return auto ? p.height <= Math.min(limit, selection.autoMax || 2160) && supported(p) : p.height === selection.height;
+      });
+      profile = available[0];
+      if (!profile || !supported(profile)) return false;
+      uhd = profile.height === 2160;
+      mime = mimeType(profile);
+      options.level = String(profile.level);
+      options.maxWidth = profile.width;
+      options.maxHeight = profile.height;
+      options.videoBitRate = profile.bitrate;
+      return true;
+    }
     if (selection.audio !== undefined) options.audioStreamIndex = selection.audio;
     if (selection.subtitle >= 0) {
       options.subtitleStreamIndex = selection.subtitle;
@@ -589,7 +611,8 @@
       if (typeof root.Worker !== 'function' || typeof root.Blob !== 'function') {
         stop('Wiedergabe erfordert Worker und Blob.'); return;
       }
-      if (!supported(profile)) {
+      if (!selectProfile()) {
+        uhd = selection.height === 2160;
         stop('Gerät meldet keine MSE-Unterstützung für H.264/AAC.'); return;
       }
       if (typeof item.Id !== 'string' || !id.test(item.Id)) { stop('Ungültiger Titel.'); return; }
@@ -617,6 +640,10 @@
           stop('Server bietet kein passendes HLS-Transcoding an.'); return;
         }
         var streams = Array.isArray(source.MediaStreams) ? source.MediaStreams : [];
+        if (root.TVSourceHeight(source) !== null) {
+          item.MediaStreams = streams;
+          if (!selectProfile()) { stop('Gerät meldet keine MSE-Unterstützung für H.264/AAC.'); return; }
+        }
         streams.forEach(function (stream) {
           if (!stream || (stream.Type !== 'Audio' && stream.Type !== 'Subtitle') ||
               typeof stream.Index !== 'number' || stream.Index < 0 || stream.Index % 1 !== 0) return;
@@ -736,6 +763,6 @@
       if (video.paused) play(); else video.pause();
       return true;
     }
-    return { open: open, key: key, stop: stop, seek: seek, setMuted: setMuted, ready: ready, position: position, duration: duration, tracks: tracks, height: profile.height };
+    return { open: open, key: key, stop: stop, seek: seek, setMuted: setMuted, ready: ready, position: position, duration: duration, tracks: tracks, get height() { return profile && profile.height; } };
   };
 }(window));

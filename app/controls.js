@@ -3,7 +3,11 @@
   var ticks = 10000000;
   var segmentNames = { Intro: 'Intro', Outro: 'Abspann', Recap: 'Rückblick', Preview: 'Vorschau', Commercial: 'Werbung' };
   function choice(value, label) { return { value: value, label: label }; }
-  root.TVQualities = [choice('auto', 'Auto · höchste Qualität'), choice(1080, '1080p'), choice(720, '720p'), choice(2160, '4K · 2160p')];
+  root.TVQualities = [choice('auto', 'Auto'), choice(1080, '1080p'), choice(720, '720p'), choice(2160, '4K · 2160p')];
+  root.TVQualitiesFor = function (item) {
+    var limit = root.TVSourceHeight(item);
+    return root.TVQualities.filter(function (q) { return q.value === 'auto' || q.value <= limit; });
+  };
   function validTime(value) { return typeof value === 'number' && isFinite(value) && value >= 0; }
 
   // One overlay per stream. The catalogue owns session preferences, not track IDs.
@@ -12,24 +16,38 @@
     var controls = node('div', 'controls');
     var status = node('strong');
     var timeline = node('progress');
+    var seekBar = node('button', 'seekBar');
+    var bar = node('div', 'transport'), shortcuts = node('div', 'shortcuts');
+    var transport = [], links = [], focused = null, toggle, idle;
     var menu = node('div', 'playerMenu');
+    var info = node('div', 'streamInfo');
+    var resolution = node('div', 'resolution');
     var skip = node('div', 'skipSegment');
     var rows = [], cursor = 0, requests = [], chapters = [], segments = [];
     var closed = false, previous, next, transition, activeSegment;
     var title = (item.SeriesName ? item.SeriesName + ' · ' : '') + (item.Name || 'Jellyfin');
     var heading = node('div', 'nowPlaying', title);
+    controls.appendChild(resolution);
     controls.appendChild(heading);
     controls.appendChild(status);
     timeline.setAttribute('aria-label', 'Fortschritt');
-    controls.appendChild(timeline);
-    controls.appendChild(node('span', '', 'OK: Pause / Weiter  ·  ← / →: 10 s  ·  ↓: Menü  ·  Zurück: Beenden'));
+    seekBar.id = 'seekBar';
+    seekBar.setAttribute('aria-label', 'Position · links/rechts 10 Sekunden springen');
+    seekBar.appendChild(timeline);
+    controls.appendChild(seekBar);
+    controls.appendChild(bar);
+    controls.appendChild(shortcuts);
     skip.id = 'skipSegment';
     skip.style.display = menu.style.display = 'none';
     screen.appendChild(video); screen.appendChild(controls); screen.appendChild(skip); screen.appendChild(menu);
     screen.tabIndex = -1; screen.focus();
-    selection.height = prefs.height;
+    function preference(choices) {
+      return choices.some(function (q) { return q.value === prefs.height; }) ? prefs.height : 'auto';
+    }
+    selection.height = preference(root.TVQualitiesFor(item));
     var stream = root.JellyfinPlayer(client, item, start, video, status, function (error, ended, fallback) {
       closed = true;
+      root.clearTimeout(idle);
       requests.forEach(function (xhr) { if (xhr && xhr.abort) xhr.abort(); });
       if (fallback) {
         selection.autoMax = fallback.height;
@@ -49,6 +67,11 @@
     function update() {
       if (closed) return;
       var time = stream.position(), duration = stream.duration();
+      var size = video.videoWidth && video.videoHeight ? video.videoWidth + '×' + video.videoHeight : 'Auflösung unbekannt';
+      if (resolution.textContent !== size) {
+        resolution.textContent = size;
+        info.textContent = 'Wiedergabe: ' + size + ' · H.264/AAC';
+      }
       if (duration > 0) {
         timeline.max = duration;
         timeline.value = time;
@@ -59,7 +82,15 @@
           activeSegment = segments[i]; break;
         }
       }
-      skip.style.display = activeSegment && !rows.length ? 'block' : 'none';
+      if (focused && toggle) {
+        var label = video.paused ? 'Weiter' : 'Pause';
+        if (toggle.textContent !== label) {
+          toggle.textContent = label;
+          toggle.className = video.paused ? 'play' : 'pause';
+          toggle.setAttribute('aria-label', label);
+        }
+      }
+      skip.style.display = activeSegment && !rows.length && !focused ? 'block' : 'none';
       skip.textContent = activeSegment ? '↑ ' + segmentNames[activeSegment.Type] + ' überspringen' : '';
     }
     function metadata(path, params, accept) {
@@ -68,7 +99,10 @@
       }));
     }
     video.addEventListener('timeupdate', update);
+    video.addEventListener('resize', update);
+    video.addEventListener('playing', function () { if (!closed && focused) { update(); resetIdle(); } });
     video.addEventListener('loadedmetadata', function () {
+      update();
       if (closed || requests.length) return;
       metadata('/Items/' + item.Id, { userId: client.user.Id }, function (data) {
         if (!Array.isArray(data.Chapters)) return;
@@ -88,7 +122,7 @@
       });
       if (item.Type === 'Episode' && item.SeriesId && /^[a-z0-9_-]+$/i.test(item.SeriesId)) {
         metadata('/Shows/' + item.SeriesId + '/Episodes', {
-          userId: client.user.Id, adjacentTo: item.Id, isMissing: false, fields: 'Overview'
+          userId: client.user.Id, adjacentTo: item.Id, isMissing: false, fields: 'Overview,MediaStreams'
         }, function (data) {
           if (!Array.isArray(data.Items)) return;
           var episodes = data.Items.filter(function (episode) {
@@ -115,17 +149,85 @@
       transition = { item: item, start: stream.position(), selection: selection };
       stream.stop();
     }
+    function hideBar() {
+      root.clearTimeout(idle);
+      focused = null;
+      controls.className = 'controls';
+      controls.style.display = 'none';
+      screen.focus(); update();
+    }
+    function resetIdle() {
+      root.clearTimeout(idle);
+      if (focused && !rows.length && !video.paused) {
+        idle = root.setTimeout(function () { if (!closed && !video.paused) hideBar(); }, 5000);
+      }
+    }
+    function focusButton(button) {
+      focused = button;
+      controls.className = 'controls interactive';
+      update();
+      focused.focus(); resetIdle();
+    }
+    function chapterJump(direction) {
+      var time = stream.position(), target;
+      chapters.forEach(function (chapter) {
+        if (direction < 0 && chapter.value < time - 0.1) target = chapter;
+        if (direction > 0 && chapter.value > time + 0.1 && !target) target = chapter;
+      });
+      if (target) stream.seek(target.value);
+    }
+    function openBar() {
+      bar.innerHTML = shortcuts.innerHTML = '';
+      transport = []; links = [];
+      function button(label, text, run) {
+        var btn = node('button', '', text);
+        btn.setAttribute('aria-label', label);
+        btn.onclick = run;
+        bar.appendChild(btn); transport.push(btn);
+        return btn;
+      }
+      if (chapters.length) button('Vorheriges Kapitel', '|◀', function () { chapterJump(-1); });
+      button('10 Sekunden zurück', '−10 s', function () { stream.key(37); });
+      toggle = button('Wiedergabe oder Pause', '', function () { stream.key(179); });
+      toggle.id = 'togglePlayback';
+      button('10 Sekunden vor', '+10 s', function () { stream.key(39); });
+      if (chapters.length) button('Nächstes Kapitel', '▶|', function () { chapterJump(1); });
+      function shortcut(label) {
+        var btn = node('button', '', label);
+        btn.onclick = function () { openMenu(label); };
+        shortcuts.appendChild(btn); links.push(btn);
+      }
+      if (stream.tracks.Audio.length > 1) shortcut('Tonspur');
+      if (stream.tracks.Subtitle.length) shortcut('Untertitel');
+      shortcut('Qualität'); shortcut('Menü');
+      focusButton(toggle);
+    }
+    function barKey(code) {
+      var onLinks = links.indexOf(focused) >= 0;
+      var line = onLinks ? links : transport;
+      if (code === 13) {
+        if (focused === seekBar) focusButton(toggle);
+        else focused.click();
+      } else if (code === 38) focusButton(onLinks ? toggle : seekBar);
+      else if (code === 40) {
+        if (!onLinks) focusButton(focused === seekBar ? toggle : links[0]);
+      }
+      else if (focused === seekBar) stream.key(code);
+      else focusButton(line[line.indexOf(focused) + (code === 37 ? -1 : 1)] || focused);
+      if (!closed) { update(); resetIdle(); }
+    }
     function closeMenu() {
       rows = []; menu.innerHTML = ''; menu.style.display = 'none';
-      controls.className = 'controls';
-      screen.focus(); update();
+      if (focused) focusButton(focused);
+      else { controls.className = 'controls'; screen.focus(); update(); }
     }
     function row(name, values, current, apply) {
       var button = node('button');
       var index = 0;
       values.forEach(function (option, i) { if (option.value === current) index = i; });
       function render() {
-        button.textContent = name + (values.length > 1 ? '  ‹ ' + values[index].label + ' ›' : '');
+        var label = values[index].label;
+        button.textContent = name + (values.length > 1 ? '  ‹ ' + label + ' ›' : label ? ': ' + label : '');
       }
       button.onclick = function () {
         closeMenu();
@@ -142,13 +244,16 @@
       cursor = (index + rows.length) % rows.length;
       rows[cursor].button.focus();
     }
-    function openMenu() {
+    function openMenu(label) {
+      root.clearTimeout(idle);
       var tracks = stream.tracks;
       update();
       controls.className = 'controls withMenu';
       menu.style.display = 'block';
       menu.appendChild(node('strong', '', '↑ ↓ Auswahl  ·  ← → Ändern  ·  OK Übernehmen  ·  Zurück Abbrechen'));
-      row('Qualität', root.TVQualities, prefs.height, function (height) {
+      menu.appendChild(info);
+      var choices = root.TVQualitiesFor(item);
+      row('Qualität · Limit', choices, preference(choices), function (height) {
         if (prefs.height !== height) {
           prefs.height = height; delete selection.autoMax;
           savePreference(); restart();
@@ -165,7 +270,7 @@
       if (chapters.length) {
         var chapter = chapters[0];
         chapters.forEach(function (entry) { if (entry.value <= stream.position()) chapter = entry; });
-        row('Kapitel' + (chapters.length === 1 ? ': ' + chapter.label : ''), chapters, chapter.value, stream.seek);
+        row('Kapitel', chapters, chapter.value, stream.seek);
       }
       var positions = [];
       for (var percent = 0; percent < 100; percent += 5) positions.push(choice(percent, percent + ' %'));
@@ -185,30 +290,41 @@
         function (value) { prefs.zoom = value; savePreference(); video.style.transform = 'scale(' + value + ')'; });
       action('Von vorn', function () { stream.seek(0); });
       action('Beenden', function () { stream.stop(); });
-      menu.appendChild(node('div', 'streamInfo', (prefs.height === 'auto' ? 'Auto → ' + stream.height + 'p · ' : '') +
-        'HLS · H.264/AAC · Transcoding · ' +
-        (video.videoWidth ? video.videoWidth + '×' + video.videoHeight : 'Auflösung unbekannt')));
-      update(); focusRow(0);
+      var initial = 0;
+      rows.forEach(function (row, index) {
+        if (label && row.button.textContent.indexOf(label) === 0) initial = index;
+      });
+      update(); focusRow(initial);
     }
     function key(code, name) {
       var direction = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].indexOf(name);
       if (direction >= 0) code = direction + 37;
+      if (name === 'Enter') code = 13;
+      var back = code === 8 || code === 27 || code === 461 || /^(Escape|Backspace|BrowserBack|Back)$/.test(name);
       if (rows.length) {
-        if (code === 8 || code === 27 || code === 461 || /^(Escape|Backspace|BrowserBack|Back)$/.test(name)) closeMenu();
+        if (back) closeMenu();
         else if (code === 38 || code === 40) focusRow(cursor + (code === 38 ? -1 : 1));
         else if (code === 37 || code === 39) rows[cursor].step(code === 37 ? -1 : 1);
-        else if (code === 13 || name === 'Enter') rows[cursor].button.click();
+        else if (code === 13) rows[cursor].button.click();
         else return stream.key(code, name);
         return true;
       }
+      if (focused && back) { hideBar(); return true; }
+      if (focused && (code === 13 || code >= 37 && code <= 40)) {
+        if (code !== 13 || stream.ready() || transport.indexOf(focused) >= 0) barKey(code);
+        return true;
+      }
       if (stream.ready()) {
-        if (code === 38 && activeSegment) stream.seek(activeSegment.EndTicks / ticks);
+        if (code === 13) openBar();
+        else if (code === 38 && activeSegment) stream.seek(activeSegment.EndTicks / ticks);
         else if (code === 38 || code === 40) openMenu();
         else if (code === 176 || name === 'MediaTrackNext') changeEpisode(next);
         else if (code === 177 || name === 'MediaTrackPrevious') changeEpisode(previous);
-        else if (name === 'MediaRewind' || name === 'MediaFastForward') stream.seek(stream.position() + (name === 'MediaRewind' ? -10 : 10));
-        else if (name === 'MediaPlay' || name === 'MediaPause') {
-          if (video.paused === (name === 'MediaPlay')) stream.key(179);
+        else if (code === 179 || name === 'MediaPlayPause' || name === 'MediaPlay' || name === 'MediaPause') {
+          if (name === 'MediaPlay' || name === 'MediaPause') {
+            if (video.paused === (name === 'MediaPlay')) stream.key(179);
+          } else stream.key(179);
+          if (focused) { update(); resetIdle(); }
         } else return stream.key(code, name);
         return true;
       }

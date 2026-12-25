@@ -10,22 +10,37 @@ Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token i
 
 ## Experimenteller Player
 
-Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. OK bzw. Play/Pause wechselt zwischen Wiedergabe und Pause, ←/→ springen zehn Sekunden, Zurück oder Stop beendet den Player. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin. Im TV-Test protokollierte der Server die korrekte absolute Stoppposition (165,36 s). Ob diese Position nach einem Neustart zum Fortsetzen verfügbar ist, wurde nicht geprüft.
+Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. Die Play/Pause-Taste der Fernbedienung schaltet unmittelbar um. OK öffnet die Playerleiste. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin. Im TV-Test protokollierte der Server die korrekte absolute Stoppposition (165,36 s). Ob diese Position nach einem Neustart zum Fortsetzen verfügbar ist, wurde nicht geprüft.
 
-Erfordert HTTPS, Transcoding-Berechtigung, Worker, Blob und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Auf der Detailseite oder im Player zwischen **Auto · höchste Qualität** (Standard), **1080p/30** (3 Mbit/s Video), **720p/30** (2 Mbit/s) und **4K · 2160p/30** (15 Mbit/s, H.264 Level 5.1) wechseln. Das sind Obergrenzen. 4K ist experimentell: Der Client prüft den MSE-Codec und hält weniger Segmente im Speicher. Die im Menü angezeigte Videoauflösung ist nicht die Ausgabeauflösung des Panels. Die TV-App meldete bisher einen 1920×1080-Viewport; ein 4K-Stream belegt keine native 4K-Ausgabe. Der Server muss auch für kompatible Dateien transcodieren. Kein Direct Play oder Live-TV.
+Erfordert HTTPS, Transcoding-Berechtigung, Worker, Blob und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Auf der Detailseite oder im Player zwischen **Auto** (Standard), **1080p/30** (3 Mbit/s Video), **720p/30** (2 Mbit/s) und **4K · 2160p/30** (15 Mbit/s, H.264 Level 5.1) wechseln. Das sind Obergrenzen. 4K ist experimentell: Der Client prüft den MSE-Codec und hält weniger Segmente im Speicher. Die im Menü angezeigte Videoauflösung ist nicht die Ausgabeauflösung des Panels. Die TV-App meldete bisher einen 1920×1080-Viewport; ein 4K-Stream belegt keine native 4K-Ausgabe. Der Server muss auch für kompatible Dateien transcodieren. Kein Direct Play oder Live-TV.
 
-| Taste | Während der Wiedergabe |
+**0.6.12:** Die Titelseite nutzt die Videospur aus Jellyfins `MediaStreams`. Beim Start prüft der Player die Spur der gewählten Quelle in `PlaybackInfo` erneut. Bei Breitbild zählt auch die Breite: 1920×800 erlaubt das 1080p-Profil. Die Anzeige in der Leiste und im Menü bleibt **1920×800**. Ohne gemeldete Videomaße steht dort „Auflösung unbekannt“.
+
+| Original | Auswahl |
 | --- | --- |
-| ↓ | Menü öffnen; ↑/↓ wählen eine Zeile, ←/→ ändern den Wert, OK übernimmt ihn. Zurück verwirft die Auswahl. |
-| ↑ | Angezeigten Abschnitt überspringen, sonst Menü öffnen. Erfordert Segmentdaten vom Server, z. B. für Intro oder Rückblick. |
-| ←/→ | Zehn Sekunden springen. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü. |
-| OK | Pause oder weiter. Zurück außerhalb des Menüs oder Stop beendet den Player. |
+| 4K | Auto, 1080p, 720p, 4K |
+| Full HD | Auto, 1080p, 720p |
+| HD | Auto, 720p |
+| Unter 720p oder Maße unbekannt | Nur Auto |
+
+Ist die gespeicherte Stufe für diesen Titel zu hoch, gilt Auto, ohne die Einstellung für andere Titel zu ändern.
+
+| Taste | Ohne Leiste | Mit Leiste |
+| --- | --- | --- |
+| OK | Leiste öffnen und Play/Pause auswählen, ohne umzuschalten | Auswahl aktivieren |
+| ←/→ | Zehn Sekunden springen | Schaltfläche wählen, auf der Zeitleiste zehn Sekunden springen |
+| ↑ | Angezeigten Abschnitt überspringen, sonst Menü öffnen | Von den Schaltflächen zur Zeitleiste |
+| ↓ | Menü öffnen | Von der Zeitleiste zu Play/Pause, dann zu Tonspur, Untertiteln, Qualität und Menü |
+| Zurück | Wiedergabe beenden | Leiste schließen |
+| Stop | Wiedergabe beenden | Wiedergabe beenden |
+
+Die Leiste verschwindet nach fünf Sekunden ohne Eingabe bei laufendem Video. Im Menü wählen ↑/↓ die Zeile und ←/→ den Wert. OK übernimmt ihn, Zurück verwirft ihn und kehrt zum Auslöser zurück. Lange Listen folgen dem Fokus ohne sichtbare Scrollleiste. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü.
 
 Im Menü lassen sich Qualität, Tonspur und Untertitel bei laufendem oder pausiertem Video ändern. Das startet eine neue Transcoding-Sitzung an derselben Stelle. Jellyfin soll gewählte Untertitel ins Bild einbrennen; kein lokaler Untertitelversatz. Kapitel, Spuren und benachbarte Episoden erscheinen abhängig von den Serverdaten.
 
 **Auto** prüft die MSE-Codec-Meldung und beginnt mit der höchsten unterstützten Stufe (2160p → 1080p → 720p), unabhängig von der CSS-Viewportgröße. Ein positives Codec-Ergebnis ist keine Decoder-Garantie. Bei Decoder-/Pufferfehlern kann Auto eine neue Transcoding-Sitzung auf der nächsten niedrigeren Stufe öffnen, höchstens zweimal. Position, Pause und Spurauswahl bleiben dabei erhalten; die Präferenz bleibt Auto. Die nächste neue Wiedergabe beginnt wieder oben. Bei Anmeldung, Netzwerk, Playlistfehlern, Abbruch oder Ende wird dadurch kein neuer Versuch gestartet. Kein kontinuierliches Bandbreiten-ABR oder automatischer Wiederaufstieg während derselben Wiedergabe. Bereits gespeicherte feste Qualitätswerte werden nicht überschrieben.
 
-Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung, Zoom und **Am Ende** (Stopp, Wiederholen oder bei Serien nächste Folge). Autoplay ist zunächst aus. Qualität, Tempo, Zoom und „Am Ende“ bleiben in `jellyfin.playback` für die zuletzt gespeicherte Kombination aus Server und Benutzer-ID erhalten. Stummschaltung und Playerwahl gelten nur für die Sitzung; Spurindizes werden nicht auf andere Folgen übertragen. Das Menü zeigt die vom Videoelement gemeldete Auflösung. [Funktionsvergleich und Quellen](plans/2026-12-20-player-controls.md).
+Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung, Zoom und **Am Ende** (Stopp, Wiederholen oder bei Serien nächste Folge). Autoplay ist zunächst aus. Qualität, Tempo, Zoom und „Am Ende“ bleiben in `jellyfin.playback` für die zuletzt gespeicherte Kombination aus Server und Benutzer-ID erhalten. Die Stummschaltung gilt nur für die Sitzung; Spurindizes werden nicht auf andere Folgen übertragen. Das Menü zeigt die vom Videoelement gemeldete Auflösung. [Funktionsvergleich und Quellen](plans/2026-12-20-player-controls.md).
 
 Bei Netzwerkfehlern, Zeitüberschreitung und HTTP 500/502/503/504 versucht der Player, die HLS-Playlist oder das betroffene Segment nach einer und zwei Sekunden erneut abzurufen. Stopp oder ein Sprung zu einer neuen Quelle bricht ausstehende Segmentabrufe und deren Wiederholungen ab. Bei längeren Ausfällen kann die Wiedergabe weiterhin abbrechen.
 

@@ -63,7 +63,7 @@ function fixture(options = {}) {
         playbackRate:1, buffered:{length:1,start:()=>0,end:()=>190},
         play(){ this.paused=false; this.onplaying(); }, pause(){ this.paused=true; },
         removeAttribute(){},load(){}};
-      const item = {Id:options.changed && starts.length ? 'other' : 'synthetic-private'};
+      const item = {MediaStreams:[{Type:'Video',Width:3840,Height:2160}],Id:options.changed && starts.length ? 'other' : 'synthetic-private'};
       player = window.TVControls(client,item,0,node('screen'),node,{height:2160,rate:1},{},(error,transition)=>{
         assert.ok(!transition);
         if(options.back) {
