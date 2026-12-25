@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import {init,fragment} from './fmp4.mjs';
 const app=process.env.JELLYFIN_TEST_APP;
 const source=readFileSync(app?app+'/player.js':new URL('../app/player.js',import.meta.url),'utf8');
-function fixture(){
+function fixture(count=20){
   let now=0,id=0,media,buffer,end=0;
   const timers=new Map(),requests=[],finished=[],assignments=[];
   let time=0;
@@ -31,7 +31,7 @@ function fixture(){
   function respond(data){requests.at(-1).cb(null,data);}
   player.open();
   respond({PlaySessionId:'session',MediaSources:[{Id:'abc',SupportsTranscoding:true,TranscodingSubProtocol:'hls'}]});
-  respond(['#EXTM3U','#EXT-X-MAP:URI="hls1/main/-1.mp4"',...Array.from({length:20},(_,i)=>`#EXTINF:4,\nhls1/main/${i}.mp4`),'#EXT-X-ENDLIST'].join('\n'));
+  respond(['#EXTM3U','#EXT-X-MAP:URI="hls1/main/-1.mp4"',...Array.from({length:count},(_,i)=>`#EXTINF:4,\nhls1/main/${i}.mp4`),'#EXT-X-ENDLIST'].join('\n'));
   media.sourceopen();respond(Uint8Array.from(init).buffer);buffer.updateend();
   for(let n=0;n<5;n++){end+=4;respond(Uint8Array.from(fragment(48+4*n)).buffer);buffer.updateend();}
   assert.deepEqual(assignments,[],'resume must not seek before first play');
@@ -40,6 +40,25 @@ function fixture(){
     position(value){time=value-48;},
     tick(ms){const until=now+ms;for(;;){const next=[...timers].filter(([,t])=>t.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;now=next[1].at;timers.delete(next[0]);next[1].fn();}now=until;}};
 }
+// A resumed 68 s title ends at local 20 s. Only a fully loaded, stationary tail counts.
+for(const state of ['paused','seeking','error','short','mismatch','moving','endedFlag','normal']){
+  const f=fixture(17);
+  f.video.duration=state==='mismatch'?20.2:20;
+  f.position(state==='short'?67:67.88);
+  if(state==='paused'||state==='seeking')f.video[state]=true;
+  if(state==='error')f.video.error={code:3};
+  if(state==='endedFlag')f.video.ended=f.video.paused=true;
+  f.tick(2000);assert.equal(f.finished.length,0);
+  if(state==='moving')f.position(67.92);
+  f.tick(1000);
+  if(state==='normal'||state==='endedFlag')assert.equal(f.finished[0]?.[1],true,'no ended event at a confirmed title end');
+  else assert.equal(f.finished.length,0,state+' is not a confirmed title end');
+  f.player.stop();
+}
+const tailFlicker=fixture(17);
+tailFlicker.video.duration=20;
+for(let i=0;i<50;i++){tailFlicker.position(i%2?67.84:67.88);tailFlicker.tick(1000);}
+assert.match(tailFlicker.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/,'flickering frames are not EOF or progress');
 // Move the local buffer head to 4 s: clock 19.978 ms before available data.
 const gap=fixture();gap.video.buffered.start=()=>4;gap.position(51.980022);
 gap.tick(4000);
