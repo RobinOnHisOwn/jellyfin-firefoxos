@@ -22,8 +22,7 @@ jobs:
       github.actor_id == '2920345' && github.triggering_actor == github.actor &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id) &&
       (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
-    # Rollout builds need to match the local Mac's ZIP.
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'macos-15' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       app_changed: ${{ steps.changes.outputs.app_changed }}

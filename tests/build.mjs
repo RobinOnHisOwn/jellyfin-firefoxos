@@ -16,7 +16,9 @@ assert.doesNotMatch(workflow, /github\.run_attempt\s*==\s*1|\$GITHUB_RUN_ATTEMPT
   'explicit reruns must schedule deployment too');
 assert.match(workflow, /git diff --name-only "\$BEFORE" "\$GITHUB_SHA" -- app\/ assets\/icon\.svg\s*\)/,
   'compare the app and packaged icon across the entire push');
-const checkCondition = workflow.split('\n  check:')[1].split('runs-on:')[0];
+const checkJob = workflow.split('\n  check:')[1].split('\n  deploy:')[0];
+assert.match(checkJob, /^    runs-on: ubuntu-24\.04$/m, 'all builds use hosted Ubuntu, including main pushes');
+const checkCondition = checkJob.split('runs-on:')[0];
 const deployCondition = workflow.split('\n  deploy:')[1].split('runs-on:')[0];
 for (const condition of [checkCondition, deployCondition]) {
   assert.match(condition, /github\.actor_id == '2920345' && github\.triggering_actor == github\.actor/,
