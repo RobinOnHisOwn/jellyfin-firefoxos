@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand (25.12.2026):** **0.6.14** bringt die direkte Steuerung mit OK und ←/→ zurück und startet nach einer Serienfolge automatisch die nächste verfügbare Folge. Der kontinuierliche Player bleibt der einzige Wiedergabeweg. Bei vollem Pufferfenster wechselt er die Medienquelle, ohne dauerhaft auf kleinere Puffer zurückzufallen. Dabei kann die Wiedergabe kurz stocken. Die Version wurde noch nicht am TV geprüft. Ein ganzer Film ohne Unterbrechung und native 4K-Ausgabe sind nicht nachgewiesen. [Bisherige Messungen](docs/journal/2026-12-23-continuous-candidate.md).
+**Stand (25.12.2026):** **0.6.15** startet beim Vorspulen den Decoder am Segmentanfang neu, auch wenn das Ziel schon im Puffer liegt. Dabei kann eine kurze Ladepause entstehen. [Hänger beim Vorspulen mit 0.6.14](docs/journal/2026-12-25-buffered-forward-seek.md). Der kontinuierliche Player bleibt der einzige Wiedergabeweg. Bei vollem Pufferfenster wechselt er die Medienquelle, ohne dauerhaft auf kleinere Puffer zurückzufallen. Dabei kann die Wiedergabe kurz stocken. Die Version wurde noch nicht am TV geprüft. Ein ganzer Film ohne Unterbrechung und native 4K-Ausgabe sind nicht nachgewiesen. [Bisherige Messungen](docs/journal/2026-12-23-continuous-candidate.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -86,7 +86,7 @@ Vorher ein rolloutfreies Zeitfenster vereinbaren, laufende und wartende `main`-W
 andere Debugger-Verbindungen ausschließen. Auf dem Mac die Sitzung mit
 `/usr/bin/caffeinate -i ./tv connect` öffnen. Keine zweite Verbindung aufbauen.
 
-1. In Jellyfin TV 0.6.7 bis 0.6.14 die Titelseite eines 4K-Videos öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
+1. In Jellyfin TV 0.6.7 bis 0.6.15 die Titelseite eines 4K-Videos öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
 2. Im `tv>`-Prompt `debug series` eingeben. Den am TV sichtbaren Titel prüfen und am Prompt mit `START` bestätigen.
 3. Die CLI spielt zweimal ab Anfang: erst mit einer nur für diesen Vergleich eingebauten 32-MiB-Grenze ohne Worker-Transfer, dann kontinuierlich mit Worker. Ziel jeweils 180 Filmsekunden, höchstens 210 Sekunden Laufzeit, 8 MiB je Fragment und 128 MiB an MSE übergebene Daten je Lauf. Kein Rücksprung. Bild und Ton separat beurteilen.
 4. **Enter bricht ab**, ebenso eine an den Player weitergereichte Fernbedienungstaste. Ohne Messkontakt beendet ein TV-Timer den Lauf nach 12 Sekunden, sofern die App noch reagiert. Keine automatische Neuverbindung. Nach der Serie die Sitzung mit `quit` schließen.

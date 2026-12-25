@@ -232,7 +232,7 @@
     }
     // Only the media element and buffered ranges use source-local seconds.
     var origin = 0, scales, draining = false;
-    var preroll = null, forwardTarget = null;
+    var preroll = null;
     function setMuted(value) {
       if (preroll) preroll.muted = value;
       else video.muted = value;
@@ -246,7 +246,7 @@
     function position() {
       if (seekTo !== null) return seekTo;
       if (preroll) return preroll.target;
-      return target !== null ? target : Math.max(start, forwardTarget || 0, origin + video.currentTime);
+      return target !== null ? target : Math.max(start, origin + video.currentTime);
     }
     function duration() { return playlist ? playlist.duration : 0; }
     function detach() {
@@ -267,7 +267,6 @@
       createMedia();
     }
     function rebuild(seconds, paused) {
-      forwardTarget = null;
       prepareStart(seconds);
       draining = false;
       keepPaused = paused;
@@ -291,8 +290,6 @@
       video.jellyfinTransition = null;
     }
     function sampleClock(time) {
-      // One flickering frame is not proof that the buffered seek took.
-      if (forwardTarget !== null && !video.seeking && origin + time >= forwardTarget + 0.1) forwardTarget = null;
       if (!root.performance || typeof root.performance.now !== 'function') return;
       if (video.seeking || (video.paused && !video.ended) || !(time > lastClock)) return;
       lastClock = time;
@@ -326,12 +323,6 @@
       scheduleProgress();
       var time = video.currentTime, active = ready();
       if (active) sampleClock(time);
-      // A seek can stick even with buffered data, including with seeking still true.
-      if (active && forwardTarget !== null && !video.paused && !video.ended && video.playbackRate > 0) {
-        if (stalledMs >= 2000) seek(forwardTarget, true);
-        else stalledMs += pollMs;
-        return;
-      }
       if (!active || video.paused || video.seeking || video.ended || video.playbackRate <= 0) {
         observed = null; stalledMs = 0; return;
       }
@@ -720,28 +711,16 @@
     function ready() { return !closed && initialized && target === null && seekTo === null; }
     // Detaching pauses the element even when the viewer still wants playback.
     function paused() { return ready() ? video.paused : keepPaused; }
-    function seek(seconds, restart) {
+    function seek(seconds) {
       if (closed || !playlist || !isFinite(seconds)) return false;
       var requested = seekTarget(seconds);
       try {
-        var local = requested - origin;
-        resetTiming(local);
         if (ready()) {
-          if (!restart && requested === position()) return true;
-          // Only a warm, buffered forward seek can reuse the decoder.
-          if (!restart && !preroll && !video.paused && requested > position()) {
-            for (var i = 0; i < video.buffered.length; i++) {
-              if (video.buffered.start(i) <= local && local < video.buffered.end(i)) {
-                try { video.currentTime = local; } catch (e) { break; }
-                forwardTarget = requested;
-                show('Wiedergabe');
-                return true;
-              }
-            }
-          }
+          if (requested === position()) return true;
           keepPaused = video.paused;
         }
-        forwardTarget = null;
+        // Panasonic can freeze just after a buffered currentTime seek. Rebuild in both directions.
+        resetTiming(0);
         handoff = null;
         if (!buffer) {
           // More key presses while waiting for sourceclose/sourceopen replace the target.
