@@ -196,6 +196,16 @@ test('alternating between adjacent frames is not a successful forward skip',()=>
   assert.equal(f.player.position(),10);
   f.player.stop();
 });
+for(const paused of [false,true])test('toggle during sourceclose changes the requested pause state: '+paused,()=>{
+  const f=fixture({size:1024});f.settle();f.advance(4);
+  if(paused)f.player.key(179);
+  f.player.seek(33);assert.equal(f.player.ready(),false);
+  f.player.key(179);
+  f.settle();
+  assert.equal(f.video.paused,!paused);
+  assert.equal(f.player.position(),33);
+  f.player.stop();
+});
 test('a successful buffered skip keeps the source and a paused skip never starts playback',()=>{
   const f=fixture({size:1024,height:1080});f.settle();
   f.player.key(39);f.advance(10.2);f.poll();f.poll();f.poll();f.settle();

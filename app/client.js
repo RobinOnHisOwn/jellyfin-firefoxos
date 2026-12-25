@@ -447,6 +447,35 @@
       searchTimer = window.setTimeout(function () { if (current === generation) page(0); }, 350);
     });
   }
+  function resumeSeconds(item) {
+    var position = item.UserData && item.UserData.PlaybackPositionTicks / 10000000;
+    return position > 0 && isFinite(position) ? position : 0;
+  }
+  function seriesPlay(client, current, content, series) {
+    var initial = document.activeElement;
+    var button = node('button', 'button primary');
+    button.style.display = 'none';
+    content.appendChild(button);
+    client.get('/Shows/NextUp', {
+      seriesId: series.Id, userId: client.user.Id, limit: 1, enableResumable: true,
+      enableUserData: true, fields: 'MediaStreams'
+    }, function (error, data) {
+      // The seasonal listing remains usable even if NextUp is unavailable.
+      if (current !== generation || error || !data || !Array.isArray(data.Items)) return;
+      var episode = data.Items[0];
+      if (!episode || episode.Type !== 'Episode' || episode.SeriesId !== series.Id ||
+          episode.IsMissing || episode.LocationType === 'Virtual' ||
+          typeof episode.Id !== 'string' || !/^[a-z0-9_-]+$/i.test(episode.Id)) return;
+      var label = 'Weiterschauen';
+      if (typeof episode.ParentIndexNumber === 'number') label += ' · S' + episode.ParentIndexNumber;
+      if (typeof episode.IndexNumber === 'number') label += ' E' + episode.IndexNumber;
+      button.textContent = label + (episode.Name ? ' · ' + episode.Name : '');
+      button.id = 'play';
+      button.onclick = function () { launch(client, episode, resumeSeconds(episode), null, series); };
+      button.style.display = '';
+      if (document.activeElement === initial) button.focus();
+    });
+  }
   function detail(item, back) {
     authenticated(function (client, current) {
       var content = clear(item.SeriesName || 'Details', back || home);
@@ -460,13 +489,13 @@
         content.style.backgroundImage = 'linear-gradient(90deg,#101014 5%,rgba(16,16,20,.84) 52%,rgba(16,16,20,.3)),url("' + url + '")';
       }, true);
       if (item.Type === 'Series') {
+        seriesPlay(client, current, content, item);
         activeRequest = fetchItems(client, current, '/Shows/' + encodeURIComponent(item.Id) + '/Seasons', { userId: client.user.Id }, function (seasons) {
           rows(content, 'Staffeln', seasons, '', episodes);
         });
       } else if (item.Type === 'Season') episodes(item);
       else if (item.Type === 'Movie' || item.Type === 'Episode') {
-        var resume = item.UserData && item.UserData.PlaybackPositionTicks / 10000000;
-        var start = resume > 0 && isFinite(resume) ? resume : 0;
+        var start = resumeSeconds(item);
         var play = node('button', 'button primary', start ? 'Fortsetzen' : 'Abspielen');
         play.id = 'play';
         play.onclick = function () { launch(client, item, start); };
@@ -492,7 +521,7 @@
       }
     });
   }
-  function launch(client, item, start, selection) {
+  function launch(client, item, start, selection, series) {
     if (player) return;
     generation++;
     clearImages();
@@ -503,10 +532,10 @@
     player = window.TVControls(client, item, start, screen, node, playback, selection, function (error, transition) {
       player = null;
       if (!error && transition) {
-        launch(client, transition.item, transition.start, transition.selection);
+        launch(client, transition.item, transition.start, transition.selection, series);
         return;
       }
-      detail(item, root._back);
+      detail(series || item, root._back);
       if (error) text('message', error);
     }, rememberPlayback);
     player.open();
@@ -576,10 +605,14 @@
     else if (box.bottom > window.innerHeight - inset) window.scrollBy(0, box.bottom - window.innerHeight + inset);
   }, true);
   var directions = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'];
+  // Gecko can activate the newly focused button again on Enter keypress.
+  document.addEventListener('keypress', function (event) {
+    if (player && (event.keyCode === 13 || event.key === 'Enter' || event.key === 'Accept')) event.preventDefault();
+  });
   document.addEventListener('keydown', function (event) {
     var key = event.key; var code = event.keyCode;
     if (player) {
-      if (event.repeat && (key === 'Enter' || code === 13)) { event.preventDefault(); return; }
+      if (event.repeat && (key === 'Enter' || key === 'Accept' || code === 13 || code === 179 || key === 'MediaPlayPause')) { event.preventDefault(); return; }
       if (player.key(code, key)) event.preventDefault();
       return;
     }

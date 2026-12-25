@@ -704,6 +704,8 @@
       pump();
     };
     function ready() { return !closed && initialized && target === null && seekTo === null; }
+    // Detaching pauses the element even when the viewer still wants playback.
+    function paused() { return ready() ? video.paused : keepPaused; }
     function seek(seconds, restart) {
       if (closed || !playlist || !isFinite(seconds)) return false;
       var requested = seekTarget(seconds);
@@ -759,10 +761,10 @@
         return true;
       }
       if (!toggle) return false;
-      if (!ready()) return true;
-      if (video.paused) play(); else video.pause();
+      if (!ready()) keepPaused = !keepPaused;
+      else if (video.paused) play(); else video.pause();
       return true;
     }
-    return { open: open, key: key, stop: stop, seek: seek, setMuted: setMuted, ready: ready, position: position, duration: duration, tracks: tracks, get height() { return profile && profile.height; } };
+    return { open: open, key: key, stop: stop, seek: seek, setMuted: setMuted, ready: ready, paused: paused, position: position, duration: duration, tracks: tracks, get height() { return profile && profile.height; } };
   };
 }(window));

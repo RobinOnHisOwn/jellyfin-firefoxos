@@ -131,7 +131,21 @@
     check(document.activeElement.textContent === 'Nächste Seite', 'next page reachable');
     press('Enter'); page = requests.pop();
     check(/startIndex=24/.test(page.url), 'second page offset');
-    page.status = 200; page.responseText = JSON.stringify({Items:[films[0]], TotalRecordCount:25}); page.onload();
+    var seriesPage = JSON.stringify({Items:[{Type:'Series',Id:'s1',Name:'Serie'}], TotalRecordCount:25});
+    page.status = 200; page.responseText = seriesPage; page.onload();
+    press('Enter');
+    var seasons = requests.pop(), upNext = requests.pop();
+    check(upNext.url.indexOf('/Shows/NextUp?') !== -1 && /seriesId=s1/.test(upNext.url), 'next up for this series');
+    seasons.status = 200; seasons.responseText = '{"Items":[{"Id":"s2","Type":"Season","Name":"Staffel 2","SeriesId":"s1"}]}'; seasons.onload();
+    upNext.status = 200;
+    upNext.responseText = '{"Items":[{"Id":"ep3","Type":"Episode","SeriesId":"s1","ParentIndexNumber":2,"IndexNumber":3,"Name":"Testfolge"}]}';
+    upNext.onload();
+    check(document.activeElement.id === 'play' && /Weiterschauen.*S2 E3/.test(document.activeElement.textContent), 'series continue selected');
+    selected(document.activeElement);
+    press('ArrowDown'); check(document.activeElement.className === 'card', 'season still reachable');
+    press('Escape'); page = requests.pop();
+    check(/startIndex=24/.test(page.url), 'return from series to same page');
+    page.status = 200; page.responseText = seriesPage; page.onload();
     press('ArrowLeft'); check(document.activeElement.textContent === 'Vorherige Seite', 'previous page reachable');
     press('Escape');
     press('Escape'); check(document.activeElement === document.getElementById('server').parentNode, 'back to settings');
@@ -193,13 +207,26 @@
     }
     check(document.activeElement.id === 'play', 'restore focus after player');
     // Exercise the real menu DOM even when ESR has no H.264 decoder.
-    var originalPlayer = window.JellyfinPlayer;
+    var originalPlayer = window.JellyfinPlayer, toggles = 0;
+    function remoteOK() {
+      press('Enter');
+      var event = document.createEvent('KeyboardEvent');
+      event.initKeyEvent('keypress', true, true, window, false, false, false, false, 13, 0);
+      document.activeElement.dispatchEvent(event);
+    }
     window.JellyfinPlayer = function (client, item, start, video, status, finish) {
       return { tracks: {Audio:[],Subtitle:[]}, ready:function () { return true; },
+        paused:function () { return toggles % 2 === 1; },
         position:function () { return 84; }, duration:function () { return 120; },
-        open:function () {}, key:function () { finish(); return true; } };
+        open:function () {}, key:function (code) {
+          if (code === 179) toggles++; else finish();
+          return true;
+        } };
     };
-    press('Enter'); press('Enter');
+    press('Enter'); remoteOK();
+    check(toggles === 0, 'opening controls toggled playback: ' + toggles);
+    remoteOK(); check(toggles === 1 && document.activeElement.textContent === 'Weiter', 'pause toggle count ' + toggles);
+    remoteOK(); check(toggles === 2 && document.activeElement.textContent === 'Pause', 'resume toggle count ' + toggles);
     var playPause = document.getElementById('togglePlayback');
     check(playPause && document.activeElement === playPause, 'first OK selects play/pause');
     selected(playPause);
