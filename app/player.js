@@ -173,7 +173,7 @@
     var playlist, media, buffer, url, pending, watchdog, hide, retryTimer, requestId = 0;
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
-    var state = '', progressTimer, pollMs, observed = null, stalledMs = 0;
+    var state = '', progressTimer, pollMs, observed = null, stalledMs = 0, stableTail = 0;
     var appended = 0, appending = false, pendingStart = false, initBytes = null, handoff = null;
     var worker, script, ackTimer, spent, batch = 0;
     var first = 0, retired = 0;
@@ -297,15 +297,18 @@
       var transition = video.jellyfinTransition;
       if (transition && transition.firstMs === null) transition.firstMs = lastMs;
     }
+    // Gecko can stop just short of an internal boundary or the title end without firing ended.
+    function atBoundary(boundary) {
+      var ranges = video.buffered;
+      return media.readyState === 'ended' && !video.error && !video.seeking && ranges.length === 1 &&
+        isFinite(video.duration) && Math.abs(video.duration - ranges.end(0)) <= 0.05 &&
+        Math.abs(origin + video.duration - boundary) <= 0.25 &&
+        isFinite(video.currentTime) && Math.abs(video.currentTime - video.duration) <= 0.25 &&
+        Math.abs(position() - boundary) <= 0.25;
+    }
     function continueStream() {
       var boundary = playlist.segments[next].start / ticks;
-      var ranges = video.buffered;
-      // This TV sometimes stops just short of the end without firing ended.
-      if (media.readyState !== 'ended' || video.error || video.seeking || ranges.length !== 1 ||
-          !isFinite(video.duration) || Math.abs(video.duration - ranges.end(0)) > 0.05 ||
-          Math.abs(origin + video.duration - boundary) > 0.25 ||
-          !isFinite(video.currentTime) || Math.abs(video.currentTime - video.duration) > 0.25 ||
-          Math.abs(position() - boundary) > 0.25) return false;
+      if (!atBoundary(boundary)) return false;
       video.jellyfinTransition = lastMs === null ? null : {
         boundary: boundary, ended: video.ended,
         lastMs: lastMs, switchMs: root.performance.now(), firstMs: null
@@ -323,11 +326,12 @@
       scheduleProgress();
       var time = video.currentTime, active = ready();
       if (active) sampleClock(time);
-      if (!active || video.paused || video.seeking || video.ended || video.playbackRate <= 0) {
-        observed = null; stalledMs = 0; return;
+      var finalSource = active && !draining && next === playlist.segments.length && media.readyState === 'ended';
+      if (!active || video.seeking || video.playbackRate <= 0 || (video.ended ? !finalSource : video.paused)) {
+        observed = null; stalledMs = 0; stableTail = 0; return;
       }
-      // Gecko alternated between two frames after a seek. Keep the high-water
-      // mark for continuous playback, but require identical clocks for handoffs.
+      // Two alternating frames are neither a stationary end nor playback progress.
+      stableTail = finalSource && time === observed ? stableTail + 1 : 0;
       if (observed === null || (draining ? time !== observed : time > observed)) {
         observed = time; stalledMs = 0; return;
       }
@@ -336,6 +340,9 @@
       if (stalledMs < 2 * pollMs || busy || buffer.updating) return;
       try {
         if (draining && continueStream()) return;
+        if (stableTail >= 2 && started && !preroll && time > 0 && atBoundary(playlist.duration)) {
+          stop(null, true); return;
+        }
         if (stalledMs < 2000) return;
         for (var i = 0; i < video.buffered.length; i++) {
           var begin = video.buffered.start(i), end = video.buffered.end(i);

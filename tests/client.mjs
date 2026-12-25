@@ -510,9 +510,9 @@ quality().click();
 assert.equal(JSON.parse(fs.get('jellyfin.playback')).height,2160);
 // Default autoplay needs a natural end and an adjacent episode, not a menu selection.
 quality().click();quality().click();
-function playWithNeighbors(items) {
+function playWithNeighbors(items,body) {
   key(13,'Enter');reply(reqs.at(-1),200,info);
-  autoReady();video.onplaying();video.loadedmetadata();
+  autoReady(body);video.onplaying();video.loadedmetadata();
   const adjacent=new URL(reqs.at(-1).url).searchParams;
   assert.equal(adjacent.get('adjacentTo'),'abc456');
   assert.equal(adjacent.has('seasonId'),false);
@@ -525,9 +525,19 @@ video.ended=true;video.onended();
 assert.equal(focused(),play(),'no next episode at series end');
 playWithNeighbors([current,following]);
 key(178,'MediaStop');assert.equal(focused(),play(),'manual stop never advances');
-playWithNeighbors([current,following]);
-video.ended=true;video.onended();
-assert.equal(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo','autoplay by default across seasons');
+// Final MSE segment is complete, but Panasonic never dispatches video.ended.
+window.setTimeout=(fn,ms)=>{const id={ms};retryTimers.set(id,fn);return id;};
+window.clearTimeout=id=>retryTimers.delete(id);
+const shortEpisode=playlist.split('#EXTINF:')[0]+'#EXTINF:4,\nhls1/main/0.mp4\n#EXT-X-ENDLIST';
+playWithNeighbors([current,following],shortEpisode);
+assert.equal(media.readyState,'ended');
+video.duration=4;video.buffered={length:1,start:()=>0,end:()=>4};
+video.currentTime=3.88;video.ontimeupdate();
+tick(1000);tick(1000);
+assert.notEqual(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo');
+tick(1000);
+window.setTimeout=setTimeout;window.clearTimeout=clearTimeout;
+assert.equal(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo','missing ended must not block autoplay across seasons');
 reply(reqs.at(-1),200,info);autoReady();
 assert.match(reqs.at(-1).url,/\/1\.mp4\?/,'autoplay starts at zero despite old progress');
 video.onplaying();video.loadedmetadata();
@@ -571,7 +581,7 @@ assert.match(quality().textContent,/Auto/);
 assert.equal(JSON.parse(fs.get('jellyfin.playback')).height,'auto');
 key(13,'Enter');reply(reqs.at(-1),200,info);
 assert.equal(new URL(reqs.at(-1).url).searchParams.get('maxHeight'),'2160');
-function autoReady(){respondMedia(playlist);media.sourceopen();append();append();}
+function autoReady(body=playlist){respondMedia(body);media.sourceopen();append();append();}
 autoReady();video.currentTime=16;video.onplaying();key(179,'MediaPlayPause');
 assert.equal(JSON.parse(reqs.at(-1).data).PositionTicks,280000000);
 assert.equal(video.paused,true);

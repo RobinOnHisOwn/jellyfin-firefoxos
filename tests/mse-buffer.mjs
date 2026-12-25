@@ -817,6 +817,18 @@ test('require a stationary clock near both the playlist boundary and the actual 
   f.video.error=null;f.medias[0].readyState='open';f.poll();assert.equal(f.medias.length,1);
   f.player.stop();assert.equal(f.requests.filter(r=>r.path.endsWith('/Stopped')).length,1);
 });
+test('stationary final EOF after an internal switch completes the title exactly once',()=>{
+  const f=replay({count:9});rotate(f);f.settle();f.advance(7.88);
+  assert.equal(f.medias.length,2);
+  assert.equal(f.medias[1].readyState,'ended');
+  f.poll();f.poll();assert.equal(f.finished.length,0);
+  f.poll();
+  assert.equal(f.finished.length,1);assert.equal(f.finished[0][1],true);
+  f.ended();
+  assert.equal(f.finished.length,1);assert.equal(f.timers.size,0);
+  const stop=f.requests.find(r=>r.path.endsWith('/Stopped')).body;
+  assert.equal(stop.Failed,false);assert.equal(stop.PositionTicks,358800000);
+});
 test('only final EOF completes the title',()=>{
   const f=replay({count:9});rotate(f);f.settle();f.advance(6);
   assert.equal(f.finished.length,0);f.ended();
