@@ -38,7 +38,9 @@
       height: window.TVQualities.some(function (q) { return q.value === saved.height; }) ? saved.height : 'auto',
       rate: [0.5, 0.75, 1, 1.25, 1.5, 2].indexOf(saved.rate) >= 0 ? saved.rate : 1,
       zoom: [1.25, 1.5].indexOf(saved.zoom) >= 0 ? saved.zoom : 1,
-      after: ['Wiederholen', 'Nächste Folge'].indexOf(saved.after) >= 0 ? saved.after : 'Stopp',
+      after: saved.after === 'Wiederholen' ? 'Wiederholen' : 'Stopp',
+      // Older versions saved the global Stopp default even on quality-only changes.
+      afterEpisode: ['Stopp', 'Wiederholen'].indexOf(saved.afterEpisode) >= 0 ? saved.afterEpisode : 'Nächste Folge',
       muted: false
     };
     home();
@@ -46,7 +48,7 @@
   function rememberPlayback() {
     return save('jellyfin.playback', {
       server: api.base, userId: api.user.Id, height: playback.height,
-      rate: playback.rate, zoom: playback.zoom, after: playback.after
+      rate: playback.rate, zoom: playback.zoom, after: playback.after, afterEpisode: playback.afterEpisode
     });
   }
   function restore() {
@@ -456,17 +458,11 @@
     var button = node('button', 'button primary');
     button.style.display = 'none';
     content.appendChild(button);
-    client.get('/Shows/NextUp', {
-      seriesId: series.Id, userId: client.user.Id, limit: 1, enableResumable: true,
-      enableUserData: true, fields: 'MediaStreams'
-    }, function (error, data) {
-      // The seasonal listing remains usable even if NextUp is unavailable.
-      if (current !== generation || error || !data || !Array.isArray(data.Items)) return;
-      var episode = data.Items[0];
+    function offer(episode, label) {
+      if (current !== generation) return;
       if (!episode || episode.Type !== 'Episode' || episode.SeriesId !== series.Id ||
           episode.IsMissing || episode.LocationType === 'Virtual' ||
           typeof episode.Id !== 'string' || !/^[a-z0-9_-]+$/i.test(episode.Id)) return;
-      var label = 'Weiterschauen';
       if (typeof episode.ParentIndexNumber === 'number') label += ' · S' + episode.ParentIndexNumber;
       if (typeof episode.IndexNumber === 'number') label += ' E' + episode.IndexNumber;
       button.textContent = label + (episode.Name ? ' · ' + episode.Name : '');
@@ -474,6 +470,18 @@
       button.onclick = function () { launch(client, episode, resumeSeconds(episode), null, series); };
       button.style.display = '';
       if (document.activeElement === initial) button.focus();
+    }
+    client.get('/Shows/NextUp', {
+      seriesId: series.Id, userId: client.user.Id, limit: 1, enableResumable: true,
+      enableUserData: true, fields: 'MediaStreams'
+    }, function (error, data) {
+      if (current !== generation || error || !data || !Array.isArray(data.Items)) return;
+      if (data.Items.length) { offer(data.Items[0], 'Weiterschauen'); return; }
+      client.get('/Shows/' + encodeURIComponent(series.Id) + '/Episodes', {
+        userId: client.user.Id, limit: 1, isMissing: false, enableUserData: true, fields: 'MediaStreams'
+      }, function (err, result) {
+        if (!err && result && Array.isArray(result.Items)) offer(result.Items[0], 'Abspielen');
+      });
     });
   }
   function detail(item, back) {
@@ -611,13 +619,13 @@
   });
   document.addEventListener('keydown', function (event) {
     var key = event.key; var code = event.keyCode;
+    var ok = key === 'Enter' || key === 'Accept' || code === 13;
     if (player) {
-      if (event.repeat && (key === 'Enter' || key === 'Accept' || code === 13 || code === 179 || key === 'MediaPlayPause')) { event.preventDefault(); return; }
+      if (event.repeat && (ok || code === 179 || key === 'MediaPlayPause')) { event.preventDefault(); return; }
       if (player.key(code, key)) event.preventDefault();
       return;
     }
     var active = document.activeElement;
-    var ok = key === 'Enter' || code === 13;
     var back = key === 'Escape' || key === 'BrowserBack' || code === 27 || code === 461;
     if (active && active.tagName === 'INPUT') {
       if ((ok || back) && !event.isComposing && code !== 229) {

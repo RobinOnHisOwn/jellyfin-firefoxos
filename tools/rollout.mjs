@@ -198,13 +198,13 @@ export async function runSession(call, ask, check, log, pause, once) {
     if (!once && (command === 'debug series' || command === 'debug seek')) {
       const seek = command === 'debug seek';
       if (seriesUsed) { log('Testserie bereits verbraucht.'); continue; }
-      log(seek ? 'Doku ab Anfang · 4K-Profil · Worker · Vorlauf sichtbar und stumm · 84 → 74 s, weiter bis 1.800 s (max. 1.980 s / 1.408 MiB).' :
+      log(seek ? 'Doku ab Anfang · 4K-Profil · Worker · Vorlauf sichtbar und stumm · Vergleichssprung 84 → 74 s, weiter bis 1.800 s (max. 1.980 s / 1.408 MiB).' :
         'Aktuelle Doku ab Anfang · 4K-Profil · Referenz und Worker je 180 s (max. 210 s / 128 MiB je Lauf).');
       log('Ändert die Jellyfin-Abspielposition. Nur im vereinbarten rolloutfreien Zeitfenster starten.');
       if (await ask('Testserie mit START bestätigen: ') !== 'START') continue;
       seriesUsed = true;
       const before = await inspect(call);
-      if (!before.active || !['0.6.7','0.6.8','0.6.9','0.6.10','0.6.11','0.6.12','0.6.13'].includes(before.version)) throw Error('Jellyfin TV 0.6.7 bis 0.6.13 öffnen.');
+      if (!before.active || !['0.6.7','0.6.8','0.6.9','0.6.10','0.6.11','0.6.12','0.6.13','0.6.14'].includes(before.version)) throw Error('Jellyfin TV 0.6.7 bis 0.6.14 öffnen.');
       const {runSeries} = await import('./series.mjs');
       if (await runSeries(call, before, manifestURL, ask, log, pause, {seek}) === 'quit') return;
       continue;

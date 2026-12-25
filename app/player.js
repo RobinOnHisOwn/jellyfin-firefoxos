@@ -451,11 +451,25 @@
     function seekTarget(seconds) {
       return Math.max(0, Math.min(playlist.duration - 0.1, seconds));
     }
+    function segmentAt(seconds) {
+      var index = 0, time = Math.round(seconds * ticks);
+      while (index + 1 < playlist.segments.length && playlist.segments[index + 1].start <= time) index++;
+      return index;
+    }
+    function skipBlocks(back) {
+      if (closed || !playlist) return;
+      var time = position(), segments = playlist.segments;
+      var index = Math.max(0, Math.min(segments.length - 1, segmentAt(time) + (back ? -3 : 3)));
+      // A tiny final fragment can start past the seek limit. Never clamp into a block.
+      var limit = seekTarget(playlist.duration);
+      while (index > 0 && segments[index].start / ticks > limit) index--;
+      var destination = segments[index].start / ticks;
+      if (back ? destination < time : destination > time) seek(destination);
+    }
     function prepareStart(seconds) {
       // Keep automatic boundaries exact, even for a very short last fragment.
       start = target = seconds;
-      first = 0;
-      while (first + 1 < playlist.segments.length && playlist.segments[first + 1].start <= Math.round(seconds * ticks)) first++;
+      first = segmentAt(seconds);
       origin = playlist.segments[first].start / ticks;
       if (seconds <= origin) { reveal(); return; }
       // Hidden preroll stalled on the Panasonic. Decode visibly from the keyframe.
@@ -757,7 +771,7 @@
       var toggle = code === 13 || code === 179 || name === 'Enter' || name === 'MediaPlayPause';
       var back = code === 37 || name === 'ArrowLeft' || name === 'MediaRewind';
       if (back || code === 39 || name === 'ArrowRight' || name === 'MediaFastForward') {
-        seek(position() + (back ? -10 : 10));
+        skipBlocks(back);
         return true;
       }
       if (!toggle) return false;

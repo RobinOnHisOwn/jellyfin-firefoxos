@@ -173,27 +173,55 @@ test('reject a first track more than 50 ms before the selected fragment',()=>{
   assert.match(f.finished[0]?.[0]||'',/Zeitachse/);
   assert.equal(f.parts.length,0);
 });
+for(const paused of [false,true])test('block keys at 84.24 land at 72 and 96 without muted preroll, paused='+paused,()=>{
+  const f=fixture({size:1024,muted:false});f.settle();
+  for(let t=4;t<=84;t+=4)f.advance(t);
+  f.advance(84.24);
+  if(paused)f.video.pause();
+  for(const [key,expected] of [['MediaRewind',72],['ArrowRight',84],['MediaFastForward',96]]){
+    if(key==='MediaFastForward'&&!paused)f.advance(0.24);
+    f.player.key(0,key);f.settle();
+    assert.equal(f.player.position(),expected);
+    assert.deepEqual(f.parts.at(-2),[expected/4,0]);
+    assert.equal(f.video.muted,false);
+    assert.equal(f.video.paused,paused);
+  }
+  f.player.stop();
+});
+test('three actual playlist segments, clamped to playable boundaries',()=>{
+  const f=fixture({size:1024,count:6,lengths:[3.75,4.125,4,4,4,0.08],muted:false});
+  f.settle();f.player.key(37);assert.equal(f.medias.length,1);
+  f.player.key(39);f.settle();assert.equal(f.player.position(),11.875);
+  f.player.key(39);f.settle();assert.equal(f.player.position(),15.875);
+  f.advance(f.video.currentTime+1);
+  assert.equal(f.player.position(),16.875);
+  f.player.key(39);assert.equal(f.player.position(),16.875,'forward never moves backwards');
+  f.player.key(37);f.settle();assert.equal(f.player.position(),3.75);
+  f.player.key(37);f.settle();assert.equal(f.player.position(),0);
+  assert.equal(f.video.muted,false);
+  f.player.stop();
+});
 for(const seeking of [true,false])test('buffered forward skip stuck at the target restarts once, seeking='+seeking,()=>{
   const f=fixture({size:1024,height:1080});f.settle();
-  f.player.key(39);assert.deepEqual(f.writes,[10]);
+  f.player.key(39);assert.deepEqual(f.writes,[12]);
   f.video.seeking=seeking;
   f.poll();f.poll();assert.equal(f.medias[0].readyState,'open');
   f.poll();f.video.seeking=false;f.settle();
   assert.equal(f.medias.length,2);
-  assert.equal(f.player.position(),10);
+  assert.equal(f.player.position(),12);
   assert.equal(f.video.currentTime,0);
-  assert.deepEqual(f.writes,[10]);
-  f.advance(2.2);f.poll();f.poll();f.poll();f.settle();
+  assert.deepEqual(f.writes,[12]);
+  f.advance(0.2);f.poll();f.poll();f.poll();f.settle();
   assert.equal(f.medias.length,2);
-  assert.equal(f.player.position(),10.2);
+  assert.equal(f.player.position(),12.2);
   f.player.stop();
 });
 test('alternating between adjacent frames is not a successful forward skip',()=>{
   const f=fixture({size:1024,height:1080});f.settle();f.player.key(39);
-  for(const time of [10.04,10,10.04])f.poll(time);
+  for(const time of [12.04,12,12.04])f.poll(time);
   f.settle();
   assert.equal(f.medias.length,2);
-  assert.equal(f.player.position(),10);
+  assert.equal(f.player.position(),12);
   f.player.stop();
 });
 for(const paused of [false,true])test('toggle during sourceclose changes the requested pause state: '+paused,()=>{
@@ -208,11 +236,11 @@ for(const paused of [false,true])test('toggle during sourceclose changes the req
 });
 test('a successful buffered skip keeps the source and a paused skip never starts playback',()=>{
   const f=fixture({size:1024,height:1080});f.settle();
-  f.player.key(39);f.advance(10.2);f.poll();f.poll();f.poll();f.settle();
+  f.player.key(39);f.advance(12.2);f.poll();f.poll();f.poll();f.settle();
   assert.equal(f.medias.length,1);
   f.video.pause();f.player.seek(13);f.settle();
   assert.equal(f.medias.length,2);assert.equal(f.player.position(),13);
-  assert.equal(f.video.paused,true);assert.deepEqual(f.writes,[10]);
+  assert.equal(f.video.paused,true);assert.deepEqual(f.writes,[12]);
   f.player.stop();
 });
 test('unbuffered fast-forward cancels an obsolete GET and waits for sourceclose',()=>{
@@ -223,15 +251,14 @@ test('unbuffered fast-forward cancels an obsolete GET and waits for sourceclose'
   assert.equal(old.aborted,true);
   old.onprogress({loaded:9*MiB});old.cb({message:'stale'});
   assert.equal(f.medias.length,1);
-  assert.equal(f.player.position(),11);
+  assert.equal(f.player.position(),12);
   f.settle();
-  assert.deepEqual(f.parts.slice(-2),[[2,0],[3,4]]);
+  assert.deepEqual(f.parts.slice(-2),[[3,0],[4,4]]);
   assert.equal(f.video.currentTime,0);
-  assert.equal(f.video.muted,true);
+  assert.equal(f.video.muted,false,'no preroll on a block jump');
   assert.equal(f.finished.length,0);
-  f.advance(3.1);
-  assert.equal(f.video.muted,false);
-  assert.equal(f.player.position(),11.1);
+  f.advance(0.1);
+  assert.equal(f.player.position(),12.1);
   f.player.stop();
 });
 test('seek skips a pending retry and requests the new segment immediately',()=>{
@@ -249,14 +276,14 @@ test('seek skips a pending retry and requests the new segment immediately',()=>{
 test('repeated skips during sourceclose accumulate without loading intermediate fragments',()=>{
   const f=fixture({size:1024});f.settle();f.advance(4);
   f.player.key(39);f.player.key(39);f.player.key(39);f.player.key(37);
-  assert.equal(f.player.position(),24);
+  assert.equal(f.player.position(),28);
   f.settle();
   assert.equal(f.medias.length,2);
-  assert.equal(f.parts.at(-2)[0],6);
-  assert.equal(f.player.position(),24);
+  assert.equal(f.parts.at(-2)[0],7);
+  assert.equal(f.player.position(),28);
   f.player.stop();
 });
-test('transfer only completed media fragments and preserve the 84 to 74 second control path',()=>{
+test('transfer only completed media fragments and report a three-block rewind',()=>{
   const f=fixture({worker:true});f.settle();
   for(let t=4;t<=84;t+=4)f.advance(t);
   assert.equal(f.player.position(),84);
@@ -266,9 +293,9 @@ test('transfer only completed media fragments and preserve the 84 to 74 second c
   assert.deepEqual(f.medias[0].buffer.removals,[]);
   f.player.key(13,'Enter');assert.equal(f.video.paused,true);
   f.player.key(13,'Enter');assert.equal(f.video.paused,false);
-  f.player.key(37,'ArrowLeft');assert.equal(f.player.position(),74);
+  f.player.key(37,'ArrowLeft');assert.equal(f.player.position(),72);
   f.player.stop();
-  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,740000000);
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,720000000);
   assert.equal(f.workers.size+f.scripts.size+f.active.size+f.timers.size,0);
 });
 for(const paused of [false,true])test('84 → 74 decodes from 72 without native seek, paused='+paused,()=>{
@@ -277,7 +304,7 @@ for(const paused of [false,true])test('84 → 74 decodes from 72 without native 
   for(let t=4;t<=84;t+=4)f.advance(t);
   if(paused)f.video.pause();
   const before=f.requests.length;
-  f.player.key(37);f.settle();
+  f.player.seek(74);f.settle();
   assert.equal(f.medias.length,2);
   assert.deepEqual(f.writes,[]);
   assert.deepEqual(f.parts.slice(-2),[[18,0],[19,4]]);
@@ -301,12 +328,12 @@ test('two backward jumps then Stop restore the original output and report the la
   for(let t=4;t<=84;t+=4)f.advance(t);
   f.player.key(37);f.settle();f.advance(1);
   f.player.key(37);f.settle();
-  assert.equal(f.player.position(),64);
+  assert.equal(f.player.position(),60);
   assert.equal(f.video.muted,false,'the second target is an exact segment boundary');
   f.player.stop();
   assert.equal(f.video.style.visibility,'');
   assert.equal(f.video.muted,false);
-  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,640000000);
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,600000000);
   assert.equal(f.timers.size+f.active.size+f.workers.size+f.scripts.size,0);
 });
 test('pending append at 84.72, extra updateend and 30 minutes on the new clock',()=>{
@@ -340,7 +367,7 @@ test('pending append at 84.72, extra updateend and 30 minutes on the new clock',
 test('Panasonic: alternating frames after 84 → 74 are not forward progress',()=>{
   const f=fixture({worker:true,size:2*MiB});f.settle();
   for(let t=4;t<=84;t+=4)f.advance(t);
-  f.player.key(179);f.player.key(179);f.player.key(37);
+  f.player.key(179);f.player.key(179);f.player.seek(74);
   assert.equal(f.player.position(),74);
   f.settle();
   // Replay the two absolute frames on the replacement clock (origin 72).
@@ -768,8 +795,8 @@ test('absolute progress, relative keys and backwards seek across a source bounda
   f.player.seek(30);f.settle();f.advance(2);
   assert.equal(f.player.position(),30);
   f.player.key(37,'ArrowLeft');f.settle();
-  assert.equal(f.player.position(),20);assert.equal(f.video.paused,true);
-  f.player.stop();assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,200000000);
+  assert.equal(f.player.position(),16);assert.equal(f.video.paused,true);
+  f.player.stop();assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,160000000);
 });
 test('resume with fractional durations, including a final fragment shorter than the seek clamp',()=>{
   const f=replay({start:4.5,count:9,lengths:[3.75,4.125,4,4,4,4,4,4,0.08]});
