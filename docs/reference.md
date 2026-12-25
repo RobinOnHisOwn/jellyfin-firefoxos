@@ -40,6 +40,8 @@ Ist die gespeicherte Stufe für diesen Titel zu hoch, gilt Auto, ohne die Einste
 
 **±12 s**: Pfeile, Spultasten und die beiden Sprungbuttons zählen ab dem aktuellen Segment drei Blöcke vor oder zurück. Bei vier Sekunden pro Segment wird aus 84,24 s also 72,00 s oder 96,00 s. Die tatsächliche Sprungweite hängt von der Position im Segment, den Segmentlängen und der Nähe zum Anfang oder Ende ab. Das Ziel liegt auf einem Segmentanfang, ohne stummen Vorlauf. Fortsetzen, Kapitel und die Positionswahl behalten ihre exakten Ziele.
 
+**0.6.18:** Nach einer Pause startet „Weiter“ den Decoder wie beim Spulen neu, ohne drei Segmente zu springen. Bei lokaler Zeit null spielt die bereits vorbereitete Quelle direkt los. Sonst lädt der Player das Segment der Pausenposition neu und zeigt den Vorlauf bis zu dieser Position stumm. Die Zeitleiste und der an Jellyfin gemeldete Fortschritt springen dabei nicht zurück. [Beobachtung und Tests](journal/2026-12-25-pause-resume.md).
+
 Während eines Quellenwechsels merkt sich der Player, ob er pausiert bleiben oder weiterspielen soll. Die Leiste verschwindet nach fünf Sekunden ohne Eingabe bei laufendem Video. Im Menü wählen ↑/↓ die Zeile und ←/→ den Wert. OK übernimmt ihn, Zurück verwirft ihn und kehrt zum Auslöser zurück. Lange Listen folgen dem Fokus ohne sichtbare Scrollleiste. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü.
 
 Im Menü lassen sich Qualität, Tonspur und Untertitel bei laufendem oder pausiertem Video ändern. Das startet eine neue Transcoding-Sitzung an derselben Stelle. Jellyfin soll gewählte Untertitel ins Bild einbrennen; kein lokaler Untertitelversatz. Kapitel, Spuren und benachbarte Episoden erscheinen abhängig von den Serverdaten.

@@ -284,6 +284,50 @@ test('repeated skips during sourceclose accumulate without loading intermediate 
   assert.equal(f.player.position(),28);
   f.player.stop();
 });
+test('resume replaces the paused decoder at the same absolute position, even twice',()=>{
+  const f=fixture({size:1024,start:48,muted:false});f.settle();
+  for(const [local,absolute,segment] of [[6.5,54.5,13],[4,56,14]]){
+    f.advance(local);
+    const old=f.medias.at(-1),before=f.parts.length;
+    f.player.key(13,'Enter');
+    assert.equal(f.player.paused(),true);
+    assert.equal(f.requests.at(-1).body.IsPaused,true);
+    assert.equal(f.requests.at(-1).body.PositionTicks,absolute*1e7);
+    f.player.key(179);
+    assert.equal(old.readyState,'closed','never resume the previously playing decoder');
+    assert.equal(f.player.paused(),false);
+    assert.equal(f.player.position(),absolute);
+    f.settle();
+    assert.deepEqual(f.parts[before],[segment,0]);
+    assert.equal(f.video.currentTime,0);
+    assert.equal(f.video.paused,false);
+    assert.equal(f.video.playbackRate,1.25);
+    if(local===6.5){
+      f.advance(2.4);
+      assert.equal(f.video.muted,true);assert.equal(f.player.position(),54.5);
+      assert.equal(f.requests.filter(r=>r.path.endsWith('/Progress')).at(-1).body.IsPaused,true);
+      f.advance(2.5);
+    }
+    assert.equal(f.video.muted,false);
+    const progress=f.requests.filter(r=>r.path.endsWith('/Progress')).at(-1).body;
+    assert.equal(progress.PositionTicks,absolute*1e7);assert.equal(progress.IsPaused,false);
+  }
+  assert.equal(f.medias.length,3);assert.deepEqual(f.writes,[]);
+  assert.equal(f.requests.filter(r=>r.path==='/Sessions/Playing').length,1);
+  f.player.stop();
+  assert.equal(f.timers.size+f.active.size+f.workers.size,0);
+});
+test('pause during resume holds the replacement until play without another restart',()=>{
+  const f=fixture({size:1024,muted:false});f.settle();f.advance(7.5);
+  f.player.key(179);f.player.key(179);f.player.key(179);
+  f.settle();
+  assert.equal(f.medias.length,2);
+  assert.equal(f.video.paused,true);assert.equal(f.player.position(),7.5);
+  f.player.key(179);f.advance(3.5);
+  assert.equal(f.video.paused,false);assert.equal(f.video.muted,false);
+  assert.equal(f.medias.length,2);assert.equal(f.player.position(),7.5);
+  f.player.stop();
+});
 test('transfer only completed media fragments and report a three-block rewind',()=>{
   const f=fixture({worker:true});f.settle();
   for(let t=4;t<=84;t+=4)f.advance(t);
@@ -293,7 +337,7 @@ test('transfer only completed media fragments and report a three-block rewind',(
   assert.deepEqual(f.transfers,Array.from({length:23},(_,i)=>i));
   assert.deepEqual(f.medias[0].buffer.removals,[]);
   f.player.key(13,'Enter');assert.equal(f.video.paused,true);
-  f.player.key(13,'Enter');assert.equal(f.video.paused,false);
+  f.player.key(13,'Enter');f.settle();assert.equal(f.video.paused,false);
   f.player.key(37,'ArrowLeft');assert.equal(f.player.position(),72);
   f.player.stop();
   assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,720000000);
