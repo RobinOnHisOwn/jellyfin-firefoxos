@@ -20,6 +20,7 @@ function fixture(count=20){
       static isTypeSupported(){return true;}
       constructor(){media=this;this.readyState='open';}
       addEventListener(name,fn){this[name]=fn;}
+      removeEventListener(name,fn){if(this[name]===fn)delete this[name];}
       addSourceBuffer(){buffer={addEventListener(name,fn){this[name]=fn;},appendBuffer(){},remove(){}};return buffer;}
       endOfStream(){this.readyState='ended';}
     }};
@@ -75,6 +76,16 @@ for(const position of [48,48.5]){
   f.tick(46000);assert.match(f.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/,'detect eventless stalls');
   assert.equal(f.timers.size,0,'terminal stall cleans up timers');
 }
+// A long user pause is not a stall. Resume must not call play on that same source.
+const paused=fixture();paused.position(56);
+paused.player.key(179);paused.tick(60000);
+assert.equal(paused.finished.length,0);
+paused.player.key(179);
+assert.equal(paused.player.ready(),false,'resume must retire the paused source immediately');
+assert.equal(paused.player.position(),56);
+paused.tick(45000);
+assert.match(paused.finished[0]?.[0]||'',/Alte Quelle nicht geschlossen/);
+assert.equal(paused.timers.size,0);
 // The TV reported playback even when only two adjacent frames alternated.
 const flicker=fixture();
 for(let i=0;i<50;i++){flicker.position(i%2?48.04:48);flicker.tick(1000);}

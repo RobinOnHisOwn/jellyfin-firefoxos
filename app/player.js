@@ -721,11 +721,12 @@
     function seek(seconds) {
       if (closed || !playlist || !isFinite(seconds)) return false;
       var requested = seekTarget(seconds);
+      if (ready() && requested === position()) return true;
+      return restart(requested, paused());
+    }
+    function restart(requested, pauseAfterStart) {
       try {
-        if (ready()) {
-          if (requested === position()) return true;
-          keepPaused = video.paused;
-        }
+        keepPaused = pauseAfterStart;
         // Panasonic can freeze just after a buffered currentTime seek. Rebuild in both directions.
         resetTiming(0);
         handoff = null;
@@ -762,7 +763,10 @@
       }
       if (!toggle) return false;
       if (!ready()) keepPaused = !keepPaused;
-      else if (video.paused) play(); else video.pause();
+      else if (!video.paused) video.pause();
+      // A paused decoder can freeze on play. A fresh source held at zero needs only its first play.
+      else if (video.currentTime > 0) restart(position(), false);
+      else play();
       return true;
     }
     return { open: open, key: key, stop: stop, seek: seek, setMuted: setMuted, ready: ready, paused: paused, position: position, duration: duration, tracks: tracks, get height() { return profile && profile.height; } };

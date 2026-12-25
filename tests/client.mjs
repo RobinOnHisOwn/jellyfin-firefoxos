@@ -204,7 +204,7 @@ document.createElement=tag=>{
   const n=create(tag);
   if(tag==='video') video=Object.assign(n,{
     currentTime:0,duration:80,paused:true,playbackRate:1,muted:false,buffered:{length:0},
-    play(){this.paused=false;},pause(){this.paused=true;},removeAttribute(){},load(){}
+    play(){this.paused=false;},pause(){this.paused=true;},removeAttribute(){},load(){this.currentTime=0;}
   });
   return n;
 };
@@ -697,6 +697,13 @@ assert.ok(key(0,'Left',true).prevented,'legacy left key repeats during rewind');
 restartAt(12);assert.equal(video.paused,true,'rewind preserves pause');
 key(13,'Enter');assert.equal(video.paused,false,'OK resumes the new source');
 video.onplaying();video.currentTime=1;video.ontimeupdate();
+key(13,'Enter');assert.equal(video.paused,true);
+key(13,'Enter');assert.ok(media.sourceclose,'OK resumes a running decoder by replacing it');
+key(0,'MediaPlay'); // Idempotent while waiting for sourceclose.
+restartAt(12);assert.equal(video.paused,false);
+assert.equal(video.muted,true);
+video.currentTime=1;video.ontimeupdate();
+assert.equal(video.muted,false);
 key(461,'Back');
 assert.equal(find(elements.root,n=>n.tagName==='H1').textContent,series.Name,'return to the series after stop');
 const refreshed=reqs.slice(-2).find(r=>r.url.includes('/Shows/NextUp?'));
