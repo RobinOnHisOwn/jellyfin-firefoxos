@@ -204,7 +204,7 @@ export async function runSession(call, ask, check, log, pause, once) {
       if (await ask('Testserie mit START bestätigen: ') !== 'START') continue;
       seriesUsed = true;
       const before = await inspect(call);
-      if (!before.active || !['0.6.7','0.6.8','0.6.9','0.6.10','0.6.11','0.6.12','0.6.13','0.6.14','0.6.15'].includes(before.version)) throw Error('Jellyfin TV 0.6.7 bis 0.6.15 öffnen.');
+      if (!before.active || !['0.6.7','0.6.8','0.6.9','0.6.10','0.6.11','0.6.12','0.6.13','0.6.14','0.6.15','0.6.16'].includes(before.version)) throw Error('Jellyfin TV 0.6.7 bis 0.6.16 öffnen.');
       const {runSeries} = await import('./series.mjs');
       if (await runSeries(call, before, manifestURL, ask, log, pause, {seek}) === 'quit') return;
       continue;

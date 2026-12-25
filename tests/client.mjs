@@ -720,4 +720,60 @@ reply(lateFirst,200,{Items:[episode]});assert.equal(play(),null,'ignore first-ep
 show=seriesPage();key(461,'Back');
 const afterBack=focused();reply(show.next,200,{Items:[episode]});
 assert.equal(focused(),afterBack);assert.equal(play(),null);
-console.log('Login, remote navigation, catalogue, series continue, Auto quality and playback tests passed');
+// Season detail must use only this season's episodes, not the series-wide suggestion.
+function seasonPage(){
+  const show=seriesPage();
+  reply(show.seasons,200,{Items:[season]});
+  find(elements.root,n=>n.className==='card').click();
+  const request=reqs.at(-1),url=new URL(request.url);
+  assert.match(url.pathname,/\/Shows\/series1\/Episodes$/);
+  assert.equal(url.searchParams.get('seasonId'),season.Id);
+  assert.equal(url.searchParams.get('enableUserData'),'true');
+  assert.equal(url.searchParams.get('userId'),'demo');
+  reply(show.next,200,{Items:[following]});
+  assert.equal(play(),null,'late series response cannot offer a different episode');
+  return request;
+}
+const one={...episode,Id:'one',IndexNumber:1,UserData:{}};
+const two={...episode,Id:'two',IndexNumber:2,UserData:{}};
+const seen={...one,UserData:{Played:true,PlaybackPositionTicks:160000000}};
+const unavailable=[{...episode,IsMissing:true},{...episode,LocationType:'Virtual'},
+  {...episode,SeasonId:'other'},{...episode,SeriesId:'other'},{...episode,Id:'../wrong'}];
+reply(seasonPage(),200,{Items:[seen,two,{...episode,SeasonId:season.Id}]});
+assert.equal(focused(),play());assert.match(play().textContent,/Weiterschauen.*S2 E3.*Testfolge/);
+key(13,'Enter');assert.equal(reqs.at(-1).url,base+'/Items/abc123/PlaybackInfo');
+reply(reqs.at(-1),200,info);respondMedia(playlist);media.sourceopen();append();
+assert.match(reqs.at(-1).url,/\/3\.mp4\?/,'season resumes at 12 seconds');
+append();video.onplaying();video.loadedmetadata();
+assert.equal(new URL(reqs.at(-1).url).searchParams.has('seasonId'),false);
+reply(reqs.at(-1),200,{Items:[episode,{...following,ParentIndexNumber:3}]});
+video.ended=true;video.onended();
+assert.equal(reqs.at(-1).url,base+'/Items/abc789/PlaybackInfo','autoplay crosses season boundary');
+key(461,'Back');
+assert.equal(find(elements.root,n=>n.tagName==='H1').textContent,season.Name);
+assert.match(reqs.at(-1).url,/seasonId=season2/);
+reply(reqs.at(-1),200,{Items:[...unavailable,seen,two]});
+assert.match(play().textContent,/Weiterschauen.*S2 E2/);
+key(13,'Enter');assert.equal(reqs.at(-1).url,base+'/Items/two/PlaybackInfo');
+key(461,'Back');key(461,'Back');
+assert.equal(find(elements.root,n=>n.tagName==='H1').textContent,series.Name);
+for(const [items,label] of [[[one,two],/^Abspielen/],[[seen],/^Erneut abspielen/]]){
+  reply(seasonPage(),200,{Items:items});
+  assert.match(play().textContent,label);assert.match(play().textContent,/S2 E1/);
+  key(179,'MediaPlayPause');assert.equal(reqs.at(-1).url,base+'/Items/one/PlaybackInfo');
+  reply(reqs.at(-1),200,info);respondMedia(playlist);media.sourceopen();append();
+  assert.match(reqs.at(-1).url,/\/0\.mp4\?/,'start and replay begin at zero');
+  key(461,'Back');
+}
+for(const items of [[],unavailable,{}]){
+  reply(seasonPage(),200,{Items:items});
+  assert.equal(play(),null);assert.match(elements.message.textContent,/Keine .*Folgen/);
+}
+reply(seasonPage(),503,{});assert.equal(play(),null);
+reply(seasonPage(),200,{Items:[one]});
+find(elements.root,n=>n.className==='card').click();
+assert.equal(find(elements.root,n=>n.tagName==='H1').textContent,one.Name);
+key(461,'Back');assert.match(reqs.at(-1).url,/seasonId=season2/);
+const staleSeason=seasonPage();key(461,'Back');
+reply(staleSeason,200,{Items:[one]});assert.equal(play(),null,'ignore stale episode list');
+console.log('Login, remote navigation, catalogue, series and season continue, Auto quality and playback tests passed');

@@ -8,6 +8,8 @@ Mit ←/→ durch die Titel und am Rand zu **Vorherige Seite** bzw. **Nächste S
 
 **Weiterschauen** steht auf der Serienseite über den Staffeln. Jellyfin wählt über `/Shows/NextUp` für das angemeldete Profil und die geöffnete Serie eine Folge aus. OK setzt eine angefangene Folge fort oder startet die nächste bei null. Stopp führt zurück zur Serie. Bei leerem Vorschlag fragt die App die erste verfügbare Folge ab und bietet sie als **Abspielen** an. Die Staffelauswahl bleibt auch bei einem Serverfehler verfügbar.
 
+Auf der **Staffelseite** ist der Startknopf über den Episoden vorausgewählt. **Weiterschauen** setzt die erste angefangene Folge in Staffelreihenfolge fort, sonst startet es die erste ungesehene Folge. Bei einer neuen Staffel heißt der Knopf **Abspielen**, bei einer vollständig gesehenen Staffel **Erneut abspielen**. Beide starten die erste verfügbare Folge bei null. Stopp führt zurück zur ausgewählten Staffel, Zurück von dort zur Serie. Der automatische Wechsel zur nächsten Staffel bleibt aktiv, sofern „Am Ende“ auf „Nächste Folge“ steht.
+
 Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token in der Bild-URL. Fehlt ein Bild oder ist es nicht lesbar, bleibt die Textkarte nutzbar. Es gibt keinen dauerhaften Bibliotheks- oder Bildcache in der App.
 
 ## Experimenteller Player
