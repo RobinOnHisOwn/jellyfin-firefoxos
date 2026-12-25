@@ -180,7 +180,7 @@
         row('Tempo', [0.5, 0.75, 1, 1.25, 1.5, 2].map(function (rate) { return choice(rate, rate + '×'); }),
           prefs.rate, function (value) { video.playbackRate = value; prefs.rate = value; savePreference(); });
       }
-      row('Stumm', [choice(false, 'Nein'), choice(true, 'Ja')], video.muted, function (value) { video.muted = prefs.muted = value; });
+      row('Stumm', [choice(false, 'Nein'), choice(true, 'Ja')], prefs.muted, function (value) { prefs.muted = value; stream.setMuted(value); });
       row('Zoom', [choice(1, 'Original'), choice(1.25, '125 %'), choice(1.5, '150 %')], prefs.zoom,
         function (value) { prefs.zoom = value; savePreference(); video.style.transform = 'scale(' + value + ')'; });
       action('Von vorn', function () { stream.seek(0); });

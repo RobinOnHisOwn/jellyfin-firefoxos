@@ -87,7 +87,8 @@
     if (!Object.keys(scales).length || Object.keys(scales).length > 2) throw Error('tracks');
     return scales;
   }
-  function rebase(bytes, scales, origin) {
+  function rebase(bytes, scales, origin, initial) {
+    var base = origin;
     var view = new DataView(bytes), top = boxes(view, 0, view.byteLength);
     if (top.some(function (box) { return box.type === 'sidx'; })) throw Error('sidx');
     var moof = one(top, 'moof'), writes = [], seen = {}, word = 4294967296;
@@ -100,15 +101,21 @@
       var tfdt = one(children, 'tfdt'), wide = version(view, tfdt);
       var value = field(view, tfdt, 4);
       if (wide) value = value * word + field(view, tfdt, 8);
-      var delta = Math.round(origin * scale);
-      if (value > 9007199254740991 || value < delta) throw Error('timestamp');
-      writes.push({ at: tfdt.at + 4, wide: wide, value: value - delta });
+      if (value > 9007199254740991) throw Error('timestamp');
+      // FFmpeg can start AAC just before the keyframe. Shift both tracks together.
+      if (value < Math.round(origin * scale)) {
+        if (!initial || value / scale < origin - 0.05) throw Error('timestamp');
+        base = Math.min(base, value / scale);
+      }
+      writes.push({ at: tfdt.at + 4, wide: wide, value: value, scale: scale });
     });
     if (writes.length !== Object.keys(scales).length) throw Error('tracks');
     writes.forEach(function (write) {
+      write.value -= Math.round(base * write.scale);
       if (write.wide) view.setUint32(write.at, Math.floor(write.value / word));
       view.setUint32(write.at + 4 * write.wide, write.value % word);
     });
+    return base;
   }
 
   function clock(seconds) {
@@ -141,7 +148,7 @@
       options.subtitleMethod = 'Encode';
       options.alwaysBurnInSubtitleWhenTranscoding = true;
     }
-    var playlist, media, buffer, url, pending, watchdog, hide, retryTimer;
+    var playlist, media, buffer, url, pending, watchdog, hide, retryTimer, requestId = 0;
     var closed = false, started = false, initialized = false, busy = false;
     var next = -1, target = start, lastReport = 0, seekTo = null, keepPaused = !!selection.paused;
     var state = '', progressTimer, pollMs, observed = null, stalledMs = 0;
@@ -203,7 +210,11 @@
     }
     // Only the media element and buffered ranges use source-local seconds.
     var origin = 0, scales, draining = false;
-    var preroll = null;
+    var preroll = null, forwardTarget = null;
+    function setMuted(value) {
+      if (preroll) preroll.muted = value;
+      else video.muted = value;
+    }
     function reveal() {
       if (!preroll) return;
       video.muted = preroll.muted;
@@ -211,8 +222,9 @@
       preroll = null;
     }
     function position() {
+      if (seekTo !== null) return seekTo;
       if (preroll) return preroll.target;
-      return seekTo !== null ? seekTo : target !== null ? target : origin + video.currentTime;
+      return target !== null ? target : Math.max(start, forwardTarget || 0, origin + video.currentTime);
     }
     function duration() { return playlist ? playlist.duration : 0; }
     function detach() {
@@ -232,10 +244,9 @@
       cancelCloseWait();
       createMedia();
     }
-    function rebuild(seconds, paused, automatic) {
-      jump(seconds);
-      origin = playlist.segments[next].start / ticks;
-      start = target;
+    function rebuild(seconds, paused) {
+      forwardTarget = null;
+      prepareStart(seconds);
       draining = false;
       keepPaused = paused;
       initialized = busy = appending = pendingStart = false; next = -1;
@@ -244,14 +255,11 @@
       var rate = video.playbackRate;
       video.defaultPlaybackRate = rate;
       // Gecko queues sourceclose during load(). Do not attach in the same teardown call.
-      if (automatic) {
-        closing = media;
-        closing.addEventListener('sourceclose', resumeAfterClose);
-      }
+      closing = media;
+      closing.addEventListener('sourceclose', resumeAfterClose);
       detach();
       video.playbackRate = rate;
       waiting();
-      if (!automatic) createMedia();
     }
     // Keep only the latest automatic handoff for debug stream. Clock samples are not frames.
     var lastClock = 0, lastMs = null;
@@ -261,6 +269,8 @@
       video.jellyfinTransition = null;
     }
     function sampleClock(time) {
+      // One flickering frame is not proof that the buffered seek took.
+      if (forwardTarget !== null && !video.seeking && origin + time >= forwardTarget + 0.1) forwardTarget = null;
       if (!root.performance || typeof root.performance.now !== 'function') return;
       if (video.seeking || (video.paused && !video.ended) || !(time > lastClock)) return;
       lastClock = time;
@@ -282,7 +292,7 @@
         lastMs: lastMs, switchMs: root.performance.now(), firstMs: null
       };
       lastMs = null;
-      rebuild(boundary, false, true);
+      rebuild(boundary, false);
       return true;
     }
     function scheduleProgress() {
@@ -294,6 +304,12 @@
       scheduleProgress();
       var time = video.currentTime, active = ready();
       if (active) sampleClock(time);
+      // A seek can stick even with buffered data, including with seeking still true.
+      if (active && forwardTarget !== null && !video.paused && !video.ended && video.playbackRate > 0) {
+        if (stalledMs >= 2000) seek(forwardTarget, true);
+        else stalledMs += pollMs;
+        return;
+      }
       if (!active || video.paused || video.seeking || video.ended || video.playbackRate <= 0) {
         observed = null; stalledMs = 0; return;
       }
@@ -386,16 +402,19 @@
       } catch (e) { rejected(); }
     }
     function request(path, type, body, accept, attempt) {
+      var id = ++requestId;
       attempt = attempt || 0;
       pending = client.request(body ? 'POST' : 'GET', path, body ? {} : options, body, function (error, data) {
+        if (closed || id !== requestId) return;
         pending = null;
-        if (closed) return;
         // Retry only idempotent HLS reads, never PlaybackInfo or session writes.
         if (error && !body && attempt < 2 && (error.code === 'network' || error.code === 'timeout' ||
             [500, 502, 503, 504].indexOf(error.status) >= 0)) {
           show('Verbindung unterbrochen · neuer Versuch ' + (attempt + 1) + '/2');
           retryTimer = root.setTimeout(function () {
-            if (!closed) request(path, type, body, accept, attempt + 1);
+            if (closed || id !== requestId) return;
+            retryTimer = null;
+            request(path, type, body, accept, attempt + 1);
           }, 1000 * (attempt + 1));
           return;
         }
@@ -404,18 +423,23 @@
         accept(data);
       }, false, type);
       if (pending && type === 'arraybuffer') pending.onprogress = function (event) {
-        if (!closed && event.loaded > partLimit) stop('Videosegment überschreitet Pufferlimit.');
+        if (!closed && id === requestId && event.loaded > partLimit) stop('Videosegment überschreitet Pufferlimit.');
       };
     }
     function seekTarget(seconds) {
       return Math.max(0, Math.min(playlist.duration - 0.1, seconds));
     }
-    function jump(seconds) {
-      // Automatic boundaries must stay exact, even for a very short last fragment.
-      target = seconds;
-      next = 0;
-      while (next + 1 < playlist.segments.length && playlist.segments[next + 1].start <= Math.round(target * ticks)) next++;
-      first = next;
+    function prepareStart(seconds) {
+      // Keep automatic boundaries exact, even for a very short last fragment.
+      start = target = seconds;
+      first = 0;
+      while (first + 1 < playlist.segments.length && playlist.segments[first + 1].start <= Math.round(seconds * ticks)) first++;
+      origin = playlist.segments[first].start / ticks;
+      if (seconds <= origin) { reveal(); return; }
+      // Hidden preroll stalled on the Panasonic. Decode visibly from the keyframe.
+      if (!preroll) preroll = { muted: video.muted, visibility: video.style.visibility };
+      preroll.target = seconds;
+      video.muted = true; video.style.visibility = 'visible';
     }
     function loadPart(accept) {
       // The playlist has a single EXT-X-MAP; reuse the pair only on automatic continuation.
@@ -433,7 +457,7 @@
           var requested = seekTo;
           seekTo = null;
           handoff = null;
-          rebuild(requested, keepPaused, !!preroll);
+          rebuild(requested, keepPaused);
           return;
         }
         if (draining || media.readyState !== 'open') return;
@@ -473,7 +497,7 @@
           if (origin) {
             try {
               if (next === -1) scales = trackScales(bytes);
-              else rebase(bytes, scales, origin);
+              else origin = rebase(bytes, scales, origin, target !== null);
             } catch (e) { stop('Nicht unterstützte fMP4-Zeitachse.'); return; }
           }
           if (next === -1) initBytes = bytes.byteLength <= 64 * 1024 ? bytes : null;
@@ -501,10 +525,12 @@
         if (!initialized) {
           initialized = true;
           media.duration = playlist.duration - origin;
-          jump(start);
+          next = first;
         } else {
           next++;
-          if (target !== null) {
+          if (target !== null && seekTo === null) {
+            // A leading audio track can extend the local timeline slightly.
+            if (media.duration < playlist.duration - origin) media.duration = playlist.duration - origin;
             pendingStart = true;
             startBuffered(); return;
           }
@@ -513,14 +539,12 @@
       } catch (e) { stop('Videoposition nicht verfügbar.'); }
     }
     function startBuffered() {
-      // Gecko 34 rejects currentTime before metadata, even after SourceBuffer.updateend.
       if (closed || !pendingStart || video.readyState === 0) return;
       try {
-        var rangeStart = video.buffered.length ? video.buffered.start(0) : 0;
-        // Seeking into the replacement can freeze Gecko 34 even after metadata.
-        if (preroll || (origin && target === origin)) {
-          if (rangeStart > 0.05 || video.currentTime > 0.05) { stop('Ungültiger Start der Zeitachse.'); return; }
-        } else video.currentTime = Math.max(target - origin, rangeStart);
+        // Never seek before play: every fresh decoder timeline starts at zero.
+        if ((video.buffered.length && video.buffered.start(0) > 0.05) || video.currentTime > 0.05) {
+          stop('Ungültiger Start der Zeitachse.'); return;
+        }
         lastClock = video.currentTime;
         target = null; pendingStart = false;
         if (!progressTimer) scheduleProgress();
@@ -533,7 +557,7 @@
     function attach(body) {
       playlist = parsePlaylist(body);
       if (!playlist) { stop('Keine unterstützte fMP4-Playlist.'); return; }
-      start = target = start >= playlist.duration ? 0 : seekTarget(start);
+      prepareStart(start >= playlist.duration ? 0 : seekTarget(start));
       createMedia();
     }
     function createMedia() {
@@ -653,33 +677,45 @@
       pump();
     };
     function ready() { return !closed && initialized && target === null && seekTo === null; }
-    function seek(seconds) {
-      if (!ready() || !isFinite(seconds)) return false;
+    function seek(seconds, restart) {
+      if (closed || !playlist || !isFinite(seconds)) return false;
       var requested = seekTarget(seconds);
       try {
         var local = requested - origin;
         resetTiming(local);
-        // Buffered backward seeks froze on the TV. Decode from the segment start instead.
-        if (preroll || requested < position()) {
-          if (!preroll) preroll = { muted: video.muted, visibility: video.style.visibility };
-          preroll.target = requested;
-          // Hidden preroll stalled at 72.20 s on the Panasonic; keep video visible until the target.
-          video.muted = true; video.style.visibility = 'visible';
+        if (ready()) {
+          if (!restart && requested === position()) return true;
+          // Only a warm, buffered forward seek can reuse the decoder.
+          if (!restart && !preroll && !video.paused && requested > position()) {
+            for (var i = 0; i < video.buffered.length; i++) {
+              if (video.buffered.start(i) <= local && local < video.buffered.end(i)) {
+                try { video.currentTime = local; } catch (e) { break; }
+                forwardTarget = requested;
+                show('Wiedergabe');
+                return true;
+              }
+            }
+          }
           keepPaused = video.paused;
-          seekTo = requested;
+        }
+        forwardTarget = null;
+        handoff = null;
+        if (!buffer) {
+          // More key presses while waiting for sourceclose/sourceopen replace the target.
+          prepareStart(requested);
           waiting();
-          pump();
           return true;
         }
-        for (var i = 0; i < video.buffered.length; i++) {
-          if (video.buffered.start(i) <= local && local < video.buffered.end(i)) {
-            video.currentTime = local;
-            show(video.paused ? 'Pause' : 'Wiedergabe');
-            return true;
-          }
-        }
-        keepPaused = video.paused;
         seekTo = requested;
+        pendingStart = false;
+        if (pending || retryTimer) {
+          // Invalidate before abort: XHR can call onabort synchronously.
+          requestId++;
+          root.clearTimeout(retryTimer); retryTimer = null;
+          if (pending) pending.abort();
+          pending = null;
+          busy = false;
+        }
         waiting();
         pump();
       } catch (e) { stop('Sprung nicht möglich.'); }
@@ -690,17 +726,16 @@
         stop(); return true;
       }
       var toggle = code === 13 || code === 179 || name === 'Enter' || name === 'MediaPlayPause';
-      var skip = code === 37 || code === 39 || name === 'ArrowLeft' || name === 'ArrowRight';
-      if (!toggle && !skip) return false;
-      if (!ready()) return true;
-      if (toggle) {
-        if (video.paused) play(); else video.pause();
-      } else {
-        var delta = code === 37 || name === 'ArrowLeft' ? -10 : 10;
-        seek(position() + delta);
+      var back = code === 37 || name === 'ArrowLeft' || name === 'MediaRewind';
+      if (back || code === 39 || name === 'ArrowRight' || name === 'MediaFastForward') {
+        seek(position() + (back ? -10 : 10));
+        return true;
       }
+      if (!toggle) return false;
+      if (!ready()) return true;
+      if (video.paused) play(); else video.pause();
       return true;
     }
-    return { open: open, key: key, stop: stop, seek: seek, ready: ready, position: position, duration: duration, tracks: tracks, height: profile.height };
+    return { open: open, key: key, stop: stop, seek: seek, setMuted: setMuted, ready: ready, position: position, duration: duration, tracks: tracks, height: profile.height };
   };
 }(window));

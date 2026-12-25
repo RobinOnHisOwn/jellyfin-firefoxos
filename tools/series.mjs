@@ -53,7 +53,7 @@ function arm(root, install, token, plan) {
       base = Math.round(origin * 1000);
       fragment = updates = updateTime = updateAt = eligible = 0;
     },
-    attempt:function (next) { fragment = next + 1; },
+    attempt:function (next, origin) { fragment = next + 1; base = Math.round(origin * 1000); },
     sampleClock:sampleClock,
     timeupdate:function (time, ready) {
       updates++;
@@ -202,7 +202,7 @@ function instrument(seek) {
       'video.ontimeupdate = function () { root.timeupdate(video.currentTime, ready());');
   }
   insert('buffer.appendBuffer(bytes);', `
-    root.attempt(next);
+    root.attempt(next, origin);
     var refusal = root.charge(bytes.byteLength);
     if (refusal) { stop(refusal); return; }
     buffer.appendBuffer(bytes);`);
