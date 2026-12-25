@@ -83,10 +83,10 @@
         }
       }
       if (focused && toggle) {
-        var label = video.paused ? 'Weiter' : 'Pause';
+        var label = stream.paused() ? 'Weiter' : 'Pause';
         if (toggle.textContent !== label) {
           toggle.textContent = label;
-          toggle.className = video.paused ? 'play' : 'pause';
+          toggle.className = stream.paused() ? 'play' : 'pause';
           toggle.setAttribute('aria-label', label);
         }
       }
@@ -145,7 +145,7 @@
     }
     function restart() {
       selection.sourceId = stream.tracks.sourceId;
-      selection.paused = video.paused;
+      selection.paused = stream.paused();
       transition = { item: item, start: stream.position(), selection: selection };
       stream.stop();
     }
@@ -158,8 +158,8 @@
     }
     function resetIdle() {
       root.clearTimeout(idle);
-      if (focused && !rows.length && !video.paused) {
-        idle = root.setTimeout(function () { if (!closed && !video.paused) hideBar(); }, 5000);
+      if (focused && !rows.length && !stream.paused()) {
+        idle = root.setTimeout(function () { if (!closed && !stream.paused()) hideBar(); }, 5000);
       }
     }
     function focusButton(button) {
@@ -299,7 +299,14 @@
     function key(code, name) {
       var direction = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].indexOf(name);
       if (direction >= 0) code = direction + 37;
-      if (name === 'Enter') code = 13;
+      if (name === 'Enter' || name === 'Accept') code = 13;
+      if (code === 179 || name === 'MediaPlayPause' || name === 'MediaPlay' || name === 'MediaPause') {
+        if (name === 'MediaPlay' || name === 'MediaPause') {
+          if (stream.paused() === (name === 'MediaPlay')) stream.key(179);
+        } else stream.key(179);
+        if (focused && !closed) { update(); resetIdle(); }
+        return true;
+      }
       var back = code === 8 || code === 27 || code === 461 || /^(Escape|Backspace|BrowserBack|Back)$/.test(name);
       if (rows.length) {
         if (back) closeMenu();
@@ -314,18 +321,13 @@
         if (code !== 13 || stream.ready() || transport.indexOf(focused) >= 0) barKey(code);
         return true;
       }
+      if (code === 13) { openBar(); return true; }
       if (stream.ready()) {
-        if (code === 13) openBar();
-        else if (code === 38 && activeSegment) stream.seek(activeSegment.EndTicks / ticks);
+        if (code === 38 && activeSegment) stream.seek(activeSegment.EndTicks / ticks);
         else if (code === 38 || code === 40) openMenu();
         else if (code === 176 || name === 'MediaTrackNext') changeEpisode(next);
         else if (code === 177 || name === 'MediaTrackPrevious') changeEpisode(previous);
-        else if (code === 179 || name === 'MediaPlayPause' || name === 'MediaPlay' || name === 'MediaPause') {
-          if (name === 'MediaPlay' || name === 'MediaPause') {
-            if (video.paused === (name === 'MediaPlay')) stream.key(179);
-          } else stream.key(179);
-          if (focused) { update(); resetIdle(); }
-        } else return stream.key(code, name);
+        else return stream.key(code, name);
         return true;
       }
       return stream.key(code, name);

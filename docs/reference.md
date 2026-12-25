@@ -6,6 +6,8 @@ Aktuelle Einstiegs- und Buildbefehle stehen in der [README](../README.md). Diese
 
 Mit ←/→ durch die Titel und am Rand zu **Vorherige Seite** bzw. **Nächste Seite** wechseln, mit OK bestätigen. Pro Seite werden bis zu 24 Titel geladen. Zurück aus den direkt geöffneten Titeldetails lädt dieselbe Seite und wählt den Titel erneut aus, sofern er noch dort steht. Die Suche startet ab zwei Zeichen. Die Startseite zeigt weiterhin je zwölf Einträge unter „Weiterschauen“ und „Zuletzt hinzugefügt“.
 
+**Weiterschauen** steht auf der Serienseite über den Staffeln. Jellyfin wählt über `/Shows/NextUp` für das angemeldete Profil und die geöffnete Serie eine Folge aus. OK setzt eine angefangene Folge fort oder startet die nächste bei null. Stopp führt zurück zur Serie. Ohne passende Antwort bleibt die manuelle Staffelauswahl verfügbar.
+
 Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token in der Bild-URL. Fehlt ein Bild oder ist es nicht lesbar, bleibt die Textkarte nutzbar. Es gibt keinen dauerhaften Bibliotheks- oder Bildcache in der App.
 
 ## Experimenteller Player
@@ -34,7 +36,7 @@ Ist die gespeicherte Stufe für diesen Titel zu hoch, gilt Auto, ohne die Einste
 | Zurück | Wiedergabe beenden | Leiste schließen |
 | Stop | Wiedergabe beenden | Wiedergabe beenden |
 
-Die Leiste verschwindet nach fünf Sekunden ohne Eingabe bei laufendem Video. Im Menü wählen ↑/↓ die Zeile und ←/→ den Wert. OK übernimmt ihn, Zurück verwirft ihn und kehrt zum Auslöser zurück. Lange Listen folgen dem Fokus ohne sichtbare Scrollleiste. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü.
+Während eines Quellenwechsels merkt sich der Player, ob er pausiert bleiben oder weiterspielen soll. Die Leiste verschwindet nach fünf Sekunden ohne Eingabe bei laufendem Video. Im Menü wählen ↑/↓ die Zeile und ←/→ den Wert. OK übernimmt ihn, Zurück verwirft ihn und kehrt zum Auslöser zurück. Lange Listen folgen dem Fokus ohne sichtbare Scrollleiste. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü.
 
 Im Menü lassen sich Qualität, Tonspur und Untertitel bei laufendem oder pausiertem Video ändern. Das startet eine neue Transcoding-Sitzung an derselben Stelle. Jellyfin soll gewählte Untertitel ins Bild einbrennen; kein lokaler Untertitelversatz. Kapitel, Spuren und benachbarte Episoden erscheinen abhängig von den Serverdaten.
 
