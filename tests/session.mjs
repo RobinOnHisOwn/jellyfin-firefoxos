@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 const app=process.env.JELLYFIN_TEST_APP || new URL('../app/',import.meta.url);
 const source=file=>readFileSync(typeof app==='string'?app+'/'+file:new URL(file,app),'utf8');
-const code=['api.js','controls.js','client.js'].map(source).join('\n');
+const code=['api.js','player.js','controls.js','client.js'].map(source).join('\n');
 const key='jellyfin.config', server='https://tv.example.test/jellyfin', token='synthetic-saved';
 const record={server,token};
 function boot(saved,blocked=false){
@@ -57,7 +57,7 @@ function qualityFor(userId,height){
   const store=new Map([[key,JSON.stringify(record)],['jellyfin.playback',JSON.stringify({server,userId,height})]]);
   const s=boot(store);
   s.reply(s.requests[0],200,{Id:'u1'});
-  s.reply(s.requests.find(r=>r.url.includes('/UserItems/Resume')),200,{Items:[{Name:'Demo',Type:'Movie',Id:'abc'}]});
+  s.reply(s.requests.find(r=>r.url.includes('/UserItems/Resume')),200,{Items:[{Name:'Demo',Type:'Movie',Id:'abc',MediaStreams:[{Type:'Video',Height:2160}]}]});
   s.find(n=>n.className==='card').click();
   assert.equal(s.find(n=>n.textContent.startsWith('Player:')),null,'no player switch without Worker and Blob');
   return s.find(n=>n.id==='quality').textContent;

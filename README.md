@@ -3,7 +3,7 @@
 Inoffizieller Jellyfin-Client für den **Panasonic TX-55EXW584**, Gecko 34 / B2G 2.1.
 Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimenteller Player.
 
-**Stand (25.12.2026):** **0.6.11** ändert das Fortsetzen und Spulen. Der kontinuierliche Player bleibt der einzige Wiedergabeweg. Bei vollem Pufferfenster wechselt er die Medienquelle, ohne dauerhaft auf kleinere Puffer zurückzufallen. Dabei kann die Wiedergabe kurz stocken. Die Version wurde noch nicht am TV geprüft. Ein ganzer Film ohne Unterbrechung und native 4K-Ausgabe sind nicht nachgewiesen. [Bisherige Messungen](docs/journal/2026-12-23-continuous-candidate.md).
+**Stand (25.12.2026):** **0.6.12** bringt eine Playerleiste und eine Qualitätsauswahl passend zum Originalvideo. Der kontinuierliche Player bleibt der einzige Wiedergabeweg. Bei vollem Pufferfenster wechselt er die Medienquelle, ohne dauerhaft auf kleinere Puffer zurückzufallen. Dabei kann die Wiedergabe kurz stocken. Die Version wurde noch nicht am TV geprüft. Ein ganzer Film ohne Unterbrechung und native 4K-Ausgabe sind nicht nachgewiesen. [Bisherige Messungen](docs/journal/2026-12-23-continuous-candidate.md).
 
 ## Schnellstart ohne Fernseher
 
@@ -86,7 +86,7 @@ Vorher ein rolloutfreies Zeitfenster vereinbaren, laufende und wartende `main`-W
 andere Debugger-Verbindungen ausschließen. Auf dem Mac die Sitzung mit
 `/usr/bin/caffeinate -i ./tv connect` öffnen. Keine zweite Verbindung aufbauen.
 
-1. In Jellyfin TV 0.6.7 bis 0.6.11 die gewünschte Titelseite öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
+1. In Jellyfin TV 0.6.7 bis 0.6.12 die Titelseite eines 4K-Videos öffnen, **4K · 2160p** und normales Tempo (1×) wählen. Nicht selbst abspielen.
 2. Im `tv>`-Prompt `debug series` eingeben. Den am TV sichtbaren Titel prüfen und am Prompt mit `START` bestätigen.
 3. Die CLI spielt zweimal ab Anfang: erst mit einer nur für diesen Vergleich eingebauten 32-MiB-Grenze ohne Worker-Transfer, dann kontinuierlich mit Worker. Ziel jeweils 180 Filmsekunden, höchstens 210 Sekunden Laufzeit, 8 MiB je Fragment und 128 MiB an MSE übergebene Daten je Lauf. Kein Rücksprung. Bild und Ton separat beurteilen.
 4. **Enter bricht ab**, ebenso eine an den Player weitergereichte Fernbedienungstaste. Ohne Messkontakt beendet ein TV-Timer den Lauf nach 12 Sekunden, sofern die App noch reagiert. Keine automatische Neuverbindung. Nach der Serie die Sitzung mit `quit` schließen.
@@ -171,9 +171,10 @@ Mit App und CLI ab 0.6.5 zeigt die Diagnose zusätzlich den letzten automatische
 - **Pfeile** wählen Felder/Titel, **OK** öffnet bzw. aktiviert. In Textfeldern beendet OK oder Zurück die Eingabe, ohne das Formular abzusenden.
 - **Fortsetzen** und **Von vorn** verwenden denselben Player. Beim Fortsetzen und nach Sprüngen können kurz Bilder vor dem Ziel ohne Ton erscheinen. Mehrfaches Drücken von ←/→ verschiebt das Ziel auch während eines Quellenwechsels.
 - Der Player benötigt Worker und Blob. Bei fehlgeschlagener Worker-Übertragung oder Segmenten über 8 MiB bricht er mit einer Fehlermeldung ab. Der automatische Qualitätswechsel bei Decoderproblemen bleibt davon unabhängig.
-- Im Player: **OK** pausiert, **←/→** springen zehn Sekunden, **↓** öffnet das Menü, **Zurück/Stop** beendet.
+- **OK** öffnet die Leiste mit Fokus auf Play/Pause, ohne den Film zu unterbrechen. Ein weiteres **OK** aktiviert die Auswahl. **↑** führt zur Zeitleiste, **↓** zu Tonspur, Untertiteln, Qualität und Menü. **Zurück** schließt zuerst das Menü oder die Leiste. **Stop** beendet sofort.
+- Ohne Leiste springen **←/→** zehn Sekunden und **↓** öffnet das Menü. Listen folgen dem Fokus ohne sichtbaren Scrollbalken.
 - Die Oberfläche lässt 6 % Rand für TV-Beschnitt. Auf der Startseite beginnt der Fokus bei den Bibliotheken. ↑ führt zur Kopfzeile mit Suche, Server und Abmelden.
-- Unter **Qualität** auf der Detailseite oder im Player-Menü zwischen **Auto · höchste Qualität** (Standard), **1080p**, **720p** und **4K · 2160p** wechseln. Auto bevorzugt 2160p, dann 1080p, dann 720p anhand der MSE-Meldung des Browsers. Bei Decoder-/Pufferfehlern steigt es höchstens zweimal ab; eine feste Auswahl wird nicht automatisch geändert. Bestehende feste Einstellungen bleiben erhalten. Im Menü stehen Auto-Zielstufe und tatsächlich dekodierte Auflösung.
+- **Qualität** legt eine Obergrenze fest. Für ein 1080p-Original gibt es Auto, 1080p und 720p, aber kein 4K. **Auto** bevorzugt die höchste passende Stufe. Die Playerleiste zeigt die vom Videoelement gemeldete Auflösung, z. B. **1920×1080**, nicht die angeforderte Stufe oder die Panelauflösung. [Bedienung und Grenzen](docs/reference.md#experimenteller-player)
 - Player benötigt serverseitiges Transcoding und MSE/H.264/AAC. Kein Direct Play, Live-TV oder Casting.
 
 Der Login-Token wird nach ausdrücklicher Freigabe **unverschlüsselt in localStorage** gespeichert, nie das Passwort oder Quick-Connect-Geheimnis. Abmelden löscht ihn lokal und versucht den Serverlogout. Nach dem Wechsel von RAM-only 0.3.0 ist eine neue Anmeldung nötig. Persistenz über TV-Update oder Stromverlust ist noch nicht bestätigt.
