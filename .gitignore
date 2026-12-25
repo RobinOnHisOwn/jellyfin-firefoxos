@@ -6,3 +6,10 @@
 devenv.local.nix
 devenv.local.yaml
 .direnv
+
+# Local configuration and diagnostic captures
+.env
+.env.*
+!.env.example
+*.log
+*.har

@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline/promises';
 import { setTimeout as pause } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { host, commands, runSession, validateManifest } from './rollout.mjs';
+import { tvHost, commands, runSession, validateManifest } from './rollout.mjs';
 import { transport } from './rdp.mjs';
 import { verifyRun } from './github.mjs';
 
@@ -18,7 +18,7 @@ const help = `Jellyfin TV – Aufruf im Projekt:
   ./tv deploy --dry-run  Update nur prüfen, dann trennen
   ./tv deploy            Update mit Bestätigung, dann trennen
 
-Ziel: ${host} (nur im vertrauten LAN). Offene Sitzung weiterverwenden.
+Ziel über TV_IP und TV_APP_ID festlegen (nur im vertrauten LAN). Offene Sitzung weiterverwenden.
 
 In der Sitzung: ${commands}
 Nur deploy mit Bestätigung aktualisiert die installierte App. Keine Neuinstallation.`;
@@ -37,6 +37,7 @@ function checkedPackage() {
 }
 
 async function session(check, once) {
+  const host = tvHost();
   console.log('Bitte nur die eigene Debugger-Anfrage am TV bestätigen (30 Sekunden).');
   const nc = spawn(process.env.TV_NC, [host, '52222'], {stdio:['pipe','pipe','inherit']});
   const link = transport(nc.stdout, nc.stdin);
@@ -63,7 +64,7 @@ async function main(args) {
   const [action, address] = args;
   if (!args.length || (args.length === 1 && ['--help','help','-h'].includes(action))) return console.log(help);
   if (args.length === 1 && action === 'check') return checkedPackage();
-  const connect = action === 'connect' && (args.length === 1 || (args.length === 2 && address === host));
+  const connect = action === 'connect' && (args.length === 1 || (args.length === 2 && address === process.env.TV_IP));
   const direct = (action === 'deploy' && args.length === 1) ||
     (args.length === 2 && ((action === 'debug' && address === 'stream') ||
       (action === 'deploy' && address === '--dry-run')));

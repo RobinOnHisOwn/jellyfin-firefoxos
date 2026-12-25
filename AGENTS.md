@@ -13,7 +13,7 @@
 
 ## TV CLI
 
-One explicit approval covers one connection. After a disconnect, obtain fresh approval and new actors. Testing does not authorize installation. Publishing a branch is separate from integration: only pushes to `main` that change `app/` or `assets/icon.svg` trigger the automatic TV rollout.
+One explicit approval covers one connection. After a disconnect, obtain fresh approval and new actors. Testing does not authorize installation. Only maintainer pushes to upstream `main` changing `app/` or `assets/icon.svg` deploy automatically. Public deployments require the collaborators-only PR policy. TV commands require the operator's `TV_IP` and installed `TV_APP_ID`. Never infer these from history or commit device values.
 
 For authorized TV work, prefer one interactive `./tv connect` session. Reuse your open `tv>` prompt for `status`, `debug stream` and explicitly requested deployments. Press Enter to stop streaming; use `quit` when finished. Do not start a parallel connection or reconnect automatically.
 

@@ -5,13 +5,14 @@ import { createConnection } from 'node:net';
 import { setTimeout as pause } from 'node:timers/promises';
 import { checkMainPush } from './github.mjs';
 import { transport } from './rdp.mjs';
-import { deployMain, host, validateManifest } from './rollout.mjs';
+import { deployMain, tvHost, validateManifest } from './rollout.mjs';
 
 async function main() {
   const {TV_ZIP, TV_SHA256, TV_VERSION} = process.env;
   if (!process.env.GH_TOKEN || !TV_ZIP || !TV_VERSION || !/^[a-f0-9]{64}$/.test(TV_SHA256)) {
     throw Error('Unvollständiger Rollout-Auftrag.');
   }
+  const host = tvHost();
   const checkHead = () => checkMainPush(process.env);
   checkHead();
   const bytes = readFileSync(TV_ZIP);

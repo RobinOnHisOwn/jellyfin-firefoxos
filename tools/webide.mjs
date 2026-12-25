@@ -17,7 +17,7 @@ export function network(target, nc = 'nc') {
   return nic + nc + ' ' + target + ' 52222';
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , qemu, kernel, initrd, template, nc, target, ...extra] = process.argv;
   if (extra.length || (!isTV(target) && target !== '--smoke' && target !== '--preview')) {
     console.error('Usage: devenv shell -- webide <private IPv4 of TV> | --smoke | --preview');

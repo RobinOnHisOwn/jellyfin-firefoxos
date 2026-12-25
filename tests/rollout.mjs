@@ -4,8 +4,10 @@ import { spawnSync } from 'node:child_process';
 import { runInNewContext } from 'node:vm';
 import { PassThrough } from 'node:stream';
 
+const appId = '11111111-2222-4333-8444-555555555555';
+const target = {TV_IP:'192.168.1.10', TV_APP_ID:appId};
 function cli(...args) {
-  return spawnSync(process.execPath, ['tools/tv.mjs', ...args], {encoding: 'utf8', env: {PATH: ''}});
+  return spawnSync(process.execPath, ['tools/tv.mjs', ...args], {encoding: 'utf8', env: {PATH: '', ...target}});
 }
 
 assert.match(cli('--help').stdout, /deploy --dry-run/);
@@ -20,16 +22,17 @@ for (const args of [['deploy'], ['deploy','--dry-run'], ['connect'], ['debug','s
 }
 for (const args of [['deploy','--yes'], ['debug'], ['debug stream'], ['debug','stream','--yes'],
   ['deploy','--dry-run','--yes'], ['status'], ['connect', '8.8.8.8'],
-  ['connect', '192.168.178.63', '--yes'], ['check', '--force'], ['preview', '1.2.3.4']]) {
+  ['connect', target.TV_IP, '--yes'], ['connect','192.168.1.11'], ['check', '--force'], ['preview', '1.2.3.4']]) {
   const result = cli(...args);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Aufruf/);
 }
-assert.match(cli('connect', '192.168.178.63').stderr, /Terminal/);
+assert.match(cli('connect', target.TV_IP).stderr, /Terminal/);
 assert.match(cli('rollout', '123').stderr, /Terminal/);
 assert.match(cli('rollout', '123', '--yes').stderr, /Aufruf/);
 assert.match(cli('verify', '123').stderr, /Launcher/);
 
+Object.assign(process.env, target);
 const { validateManifest } = await import('../tools/rollout.mjs');
 const manifest = JSON.parse(readFileSync('app/manifest.webapp'));
 assert.equal(validateManifest(manifest), manifest.version);
@@ -85,7 +88,6 @@ for (const bad of ['0:', '-1:', '10000001:', '1:{', '4:null', 'x'.repeat(12)]) {
 await assert.rejects(channel(10).link.ready,/Zeit/);
 
 const { runSession, deployMain } = await import('../tools/rollout.mjs');
-const appId = '378b2631-dae7-4da9-95a8-1395ba2c4b8e';
 const manifestURL = 'app://' + appId + '/manifest.webapp';
 const pkg = {version:'0.10.0',bytes:Buffer.from(Array.from({length:33001},(_,i)=>i%256))};
 function simulate(options={}) {

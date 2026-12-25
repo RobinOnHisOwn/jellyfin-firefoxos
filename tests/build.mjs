@@ -16,7 +16,16 @@ assert.doesNotMatch(workflow, /github\.run_attempt\s*==\s*1|\$GITHUB_RUN_ATTEMPT
   'explicit reruns must schedule deployment too');
 assert.match(workflow, /git diff --name-only "\$BEFORE" "\$GITHUB_SHA" -- app\/ assets\/icon\.svg\s*\)/,
   'compare the app and packaged icon across the entire push');
-assert.match(workflow.split('\n  deploy:')[1].split('runs-on:')[0], /needs\.check\.outputs\.app_changed == 'true'/,
+const checkCondition = workflow.split('\n  check:')[1].split('runs-on:')[0];
+const deployCondition = workflow.split('\n  deploy:')[1].split('runs-on:')[0];
+for (const condition of [checkCondition, deployCondition]) {
+  assert.match(condition, /github\.actor_id == '2920345' && github\.triggering_actor == github\.actor/,
+    'only the maintainer may start or repeat a job');
+}
+assert.match(checkCondition, /github\.event\.pull_request\.head\.repo\.id == github\.event\.repository\.id/);
+assert.doesNotMatch(workflow, /pull_request_target|github\.event\.repository\.private/);
+assert.match(workflow, /pull_request_creation_policy == "collaborators_only"/);
+assert.match(deployCondition, /needs\.check\.outputs\.app_changed == 'true'/,
   'skip the LAN runner unless app files changed');
 const lock = JSON.parse(read('devenv.lock'));
 const pkgs = lock.nodes[lock.nodes[lock.root].inputs.nixpkgs].locked;

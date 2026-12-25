@@ -17,8 +17,12 @@ permissions:
 
 jobs:
   check:
-    if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && github.event.repository.private)
-    # Match the local Mac's ZIP for main builds; PR checks need no LAN runner.
+    if: >-
+      github.repository_id == '1504887812' &&
+      github.actor_id == '2920345' && github.triggering_actor == github.actor &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.id == github.event.repository.id) &&
+      (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
+    # Rollout builds need to match the local Mac's ZIP.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'macos-15' }}
     timeout-minutes: 30
     outputs:
@@ -38,9 +42,16 @@ jobs:
         id: changes
         env:
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- app/ assets/icon.svg)
           if [[ -n "$files" ]]; then
+            # Check live settings before scheduling the LAN runner, including on reruns.
+            allowed=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.private == true or (.private == false and .pull_request_creation_policy == "collaborators_only")')
+            if [[ "$allowed" != true ]]; then
+              echo '::error::Set Pull requests to Collaborators only before public TV deployments.'
+              exit 1
+            fi
             echo "app_changed=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -70,7 +81,7 @@ jobs:
           git diff --exit-code -- devenv.lock
 
       - name: Test isolated Firefox and prepare rollout
-        if: github.event_name != 'pull_request' && github.event.repository.private
+        if: github.event_name != 'pull_request'
         id: package
         run: |
           ./tv smoke
@@ -116,7 +127,8 @@ jobs:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.repository == 'RobinOnHisOwn/jellyfin-firefoxos' &&
-      github.event.repository.private && needs.check.outputs.app_changed == 'true'
+      github.actor_id == '2920345' && github.triggering_actor == github.actor &&
+      needs.check.outputs.app_changed == 'true'
     runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: read
@@ -165,6 +177,8 @@ jobs:
       - name: Update the existing TV app once
         env:
           GH_TOKEN: ${{ github.token }}
+          TV_IP: ${{ secrets.TV_IP }}
+          TV_APP_ID: ${{ secrets.TV_APP_ID }}
           TV_ZIP: ${{ steps.temporary.outputs.dir }}/${{ needs.check.outputs.file }}
           TV_SHA256: ${{ needs.check.outputs.sha }}
           TV_VERSION: ${{ needs.check.outputs.version }}

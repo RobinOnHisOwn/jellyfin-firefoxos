@@ -19,7 +19,7 @@
 ### Task 2: One explicit connection
 
 1. Test the transport in `tests/rollout.mjs` with in-memory streams: split frames, Unicode, notifications, remote errors, malformed lengths, disconnect and timeout. No live socket in tests.
-2. Implement bounded, serial JSON frames and timeout/exit handling in `tools/rdp.mjs`. Only `./tv connect 192.168.178.63` from an interactive terminal may open one nc connection to the recorded TV on port 52222. No reconnect, credential inspection, raw packets in logs or second connection per command. Close on error, EOF, interrupt or quit.
+2. Implement bounded, serial JSON frames and timeout/exit handling in `tools/rdp.mjs`. Only `./tv connect "$TV_IP"` from an interactive terminal may open one nc connection to the recorded TV on port 52222. No reconnect, credential inspection, raw packets in logs or second connection per command. Close on error, EOF, interrupt or quit.
 3. Read the device description, get just the fixed app by manifest URL and check running status. Require the documented Viera/Gecko runtime and removable, sideloaded, installed packaged Jellyfin web app. Never enumerate other apps for display.
 
 ### Task 3: Update only

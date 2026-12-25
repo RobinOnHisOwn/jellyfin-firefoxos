@@ -9,7 +9,7 @@ Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimen
 
 - **Erstinstallation:** über [WebIDE](#erstinstallation-mit-webide). Die TV-CLI installiert keine neue App.
 - **Vorhandene App lokal aktualisieren:** [TV verbinden, prüfen und Update bestätigen](#vorhandene-tv-app-aktualisieren). Dafür sind weder Push noch GitHub Actions nötig.
-- **Automatischer Rollout:** [GitHub Actions](#github-actions--automatischer-tv-rollout) startet den TV-Deploy nur bei Änderungen an `app/` oder `assets/icon.svg` auf `main`. Ein Feature-Branch-Push oder PR installiert nichts; die Freigabe am TV bleibt nötig.
+- **Automatischer Rollout (nur Original-Repository):** [GitHub Actions](#github-actions--automatischer-tv-rollout) startet den TV-Deploy nur bei Änderungen an `app/` oder `assets/icon.svg` auf `main`. Ein Feature-Branch-Push oder PR installiert nichts; die Freigabe am TV bleibt nötig.
 - **CLI bedienen:** [Befehlsübersicht und Verbindungsmodi](#tv-verbindung-wählen), [Live-Diagnose](#wiedergabe-live-diagnostizieren).
 
 Für alle lokalen Wege gelten die folgenden Nix-/devenv-Voraussetzungen.
@@ -54,13 +54,17 @@ Quellen ändern, Tests wiederholen. Kein Versionssprung für reine Tooling-/Doku
 
 ## Erstinstallation mit WebIDE
 
-Die TV-CLI aktualisiert nur die bekannte App auf **192.168.178.63**. Ist sie dort noch nicht installiert, den grafischen WebIDE-Weg verwenden:
+Für die erste Installation die private IPv4-Adresse des eigenen Fernsehers eingeben. Die folgenden Befehle in derselben Shell ausführen:
+
+```sh
+read -r TV_IP && export TV_IP
+```
 
 1. TV einschalten, Devtools im vertrauenswürdigen LAN aktivieren und andere Debugger-Verbindungen schließen.
 2. Im Projekt die isolierte WebIDE starten:
 
    ```sh
-   devenv shell -- webide 192.168.178.63
+   devenv shell -- webide "$TV_IP"
    ```
 
 3. In WebIDE **Remote Runtime → `10.0.2.100:52222`** wählen. Das ist die Weiterleitung in der VM, nicht die TV-IP. Nur die eigene Verbindungsanfrage am TV bestätigen.
@@ -71,7 +75,9 @@ Die veraltete WebIDE nur für diesen lokalen Debugger nutzen, nicht zum Surfen. 
 
 ## GitHub Actions → automatischer TV-Rollout
 
-Jeder Push auf `main` durchläuft die Tests und den Firefox-Smoke-Test und erzeugt ein geprüftes ZIP. **Nur wenn sich `app/` oder `assets/icon.svg` gegenüber dem Stand vor dem gesamten Push geändert haben, startet der LAN-Deploy.** Reine Änderungen an Dokumentation, Tests, CLI oder Workflow lösen keine TV-Anfrage aus. PRs bekommen nur gehostete Tests. Ein manueller Workflow-Lauf baut ein ZIP, installiert aber nichts.
+**Öffentlich lesbar, CI nur für den Maintainer:** Der Workflow akzeptiert im Original-Repository nur Starts und Wiederholungen durch `rrittste`. PRs müssen aus demselben Repository stammen. Für andere Installationen [WebIDE](#erstinstallation-mit-webide) oder [lokale Updates](#vorhandene-tv-app-aktualisieren) verwenden.
+
+Ein Push des Maintainers auf `main` durchläuft die Tests und den Firefox-Smoke-Test und erzeugt ein geprüftes ZIP. **Nur wenn sich `app/` oder `assets/icon.svg` gegenüber dem Stand vor dem gesamten Push geändert haben, startet der LAN-Deploy.** Reine Änderungen an Dokumentation, Tests, CLI oder Workflow lösen keine TV-Anfrage aus. PRs bekommen nur gehostete Tests. Ein manueller Workflow-Lauf baut ein ZIP, installiert aber nichts.
 
 Ein Push kann die laufende TV-App schließen und eine neue Anmeldung erfordern. Firmware-Schutz bleibt aktiv: **Die eigene Debugger-Anfrage am TV innerhalb von 30 Sekunden bestätigen.** Bei ausgeschaltetem TV oder fehlender Freigabe endet der Versuch ohne Reconnect.
 
@@ -79,9 +85,13 @@ Ein Push kann die laufende TV-App schließen und eine neue Anmeldung erfordern. 
 
 Den TV einschalten und Devtools nur für das Update aktivieren. Wenn im [Workflow](.github/workflows/tv.yml) der Schritt **Update the existing TV app once** beginnt, die eigene Anfrage am TV bestätigen. Danach Devtools abschalten und erst dann anmelden. Keine Portweiterleitung einrichten.
 
-Der Deploy nutzt den vorhandenen Organisationsrunner **`github-runner`** auf `compute` (`self-hosted`, `Linux`, `X64`). Nix und jq sind dort vorhanden. Der Job stellt Node.js, GitHub CLI und unzip aus dem Nixpkgs-Pin in `devenv.lock` bereit. Weder eine Repository-Variable noch Branch Protection sind zum Start erforderlich.
+Der Deploy benötigt die Actions-Secrets `TV_IP` und `TV_APP_ID` mit denselben Werten wie die [lokale CLI](#tv-verbindung-wählen). Ohne gültiges Ziel bricht er vor der TV-Verbindung ab. Der Organisationsrunner (`self-hosted`, `Linux`, `X64`) benötigt Nix und jq; Node.js, GitHub CLI und unzip kommen aus dem Nixpkgs-Pin in `devenv.lock`.
 
-**Vertrauensgrenze:** Wer auf `main` schreiben kann, kann Code auf dem LAN-Runner ausführen. Die Gruppe `Default` ist organisationsweit auch für öffentliche Repositories freigegeben. Der Namenscheck verhindert Verwechslungen, isoliert aber keine Jobs. Branch-Schutz und engerer Gruppenzugriff bleiben empfehlenswert.
+**Vor einer Veröffentlichung:**
+
+1. Unter **Settings → General → Features → Pull requests** die Option [Collaborators only](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/disabling-pull-requests) wählen. Damit können Außenstehende keine PRs mit eigenen Workflows öffnen. Schreibrechte nur vertrauenswürdigen Personen geben. Ohne diese Einstellung stoppt ein öffentlicher App-Push vor dem LAN-Deploy.
+2. In den [Runner-Gruppen der Organisation](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/manage-access) prüfen, welche Repositories und Workflows den LAN-Runner nutzen dürfen. Zugriff möglichst auf den Deploy-Workflow auf `main` beschränken. Bedingungen im Workflow schützen nicht vor anderen Workflows.
+3. Alte Commits, PRs und [Actions-Protokolle](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) auf private Daten prüfen. Ältere Läufe verwenden bei einer Wiederholung ihren ursprünglichen Workflow.
 
 ### Verhalten und Fehlerfälle
 
@@ -92,7 +102,7 @@ Der Deploy nutzt den vorhandenen Organisationsrunner **`github-runner`** auf `co
 - Gleiche Version: keine Änderung. Niedrigere Version, falsches Gerät oder fremde App: Abbruch. Vor einem neuen App-Release die Version erhöhen.
 - Kein Installations-Retry und kein Rollback. Bei Abbruch oder unbestätigter Installation erst den TV-Status prüfen; nicht blind erneut pushen. „Läuft“ bestätigt weiterhin nicht Bild und Ton.
 
-### Manueller Weg bleibt verfügbar
+### Manueller Actions-Build im Original-Repository
 
 Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passender Manifestversion ein ZIP bauen; es bleibt sieben Tage verfügbar. Die Zusammenfassung zeigt Run-ID und SHA-256.
 
@@ -100,7 +110,15 @@ Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passend
 
 ## TV-Verbindung wählen
 
-Nur im vertrauten LAN und mit Freigabe am Gerät. Befehle mit TV-Verbindung benötigen ein interaktives Terminal und verwenden den festgelegten TV **192.168.178.63:52222**. Jede neue Verbindung braucht eine neue Freigabe; nach einem Abbruch nicht automatisch neu verbinden.
+Für TV-Befehle in derselben Shell zuerst die **private IPv4-Adresse** des TV und danach die **UUID der bereits installierten Jellyfin-App** eingeben, jeweils mit Enter bestätigen:
+
+```sh
+read -r TV_IP && read -r TV_APP_ID && export TV_IP TV_APP_ID
+```
+
+Die UUID ist der Teil zwischen `app://` und `/manifest.webapp` der installierten App. WebIDE speichert sie als [packagedAppOrigin](docs/reference.md#updates-und-isolation). Die bestehende ID übernehmen, keine neue erzeugen. Gerätewerte nicht einchecken. Lokale Builds, Tests und die Vorschau benötigen keine Gerätewerte.
+
+Nur im vertrauten LAN mit interaktivem Terminal verwenden (TCP 52222). Jede neue Verbindung braucht eine neue Freigabe am Gerät; nach einem Abbruch nicht automatisch neu verbinden.
 
 ### CLI-Befehle im Terminal
 
@@ -139,7 +157,7 @@ Am **`tv>`-Prompt ohne `./tv`** eingeben:
 
 ### Eine Sitzung oder Einzelaktion?
 
-- **Mehrere Aktionen (für KI bevorzugt):** `./tv connect` einmal starten, die Anfrage am TV bestätigen und im selben `tv>`-Prompt bleiben. Beispiel: `status` → `deploy --dry-run` → `deploy` → `debug stream` → Enter → `status` → `quit`. Nur ausdrücklich gewünschte Schritte ausführen. `./tv connect 192.168.178.63` bleibt gültig.
+- **Mehrere Aktionen (für KI bevorzugt):** `./tv connect` einmal starten, die Anfrage am TV bestätigen und im selben `tv>`-Prompt bleiben. Beispiel: `status` → `deploy --dry-run` → `deploy` → `debug stream` → Enter → `status` → `quit`. Nur ausdrücklich gewünschte Schritte ausführen. `./tv connect "$TV_IP"` akzeptiert ausschließlich die konfigurierte Adresse.
 - **Einzelaktion:** `./tv debug stream`, `./tv deploy --dry-run` oder `./tv deploy` öffnet jeweils eine eigene Verbindung und trennt sie danach. Auch direkt erfordert das Update die Versionsbestätigung. Bei offener Sitzung stattdessen den Befehl ohne `./tv` am Prompt eingeben.
 
 ### Automatischer Vergleich (nur nach ausdrücklicher Freigabe)

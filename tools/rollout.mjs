@@ -1,6 +1,15 @@
-export const host = '192.168.178.63';
-const id = '378b2631-dae7-4da9-95a8-1395ba2c4b8e';
+import { isTV } from './webide.mjs';
+
+const host = process.env.TV_IP;
+const id = process.env.TV_APP_ID;
 const manifestURL = 'app://' + id + '/manifest.webapp';
+
+export function tvHost() {
+  if (!isTV(host) || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id)) {
+    throw Error('TV_IP (private IPv4) und TV_APP_ID (UUID der installierten App) festlegen.');
+  }
+  return host;
+}
 
 export function validateManifest(manifest) {
   if (manifest?.name !== 'Jellyfin für Panasonic TV' || manifest.type !== 'web' ||

@@ -13,9 +13,9 @@ and `launch` returned success. `listRunningApps` and `getAppActor` confirmed
 this project's app was running at its own index.html. No existing app was
 modified or removed.
 
-**Preserve this ID for subsequent updates; do not generate another app:**
-`378b2631-dae7-4da9-95a8-1395ba2c4b8e`, manifest URL
-`app://378b2631-dae7-4da9-95a8-1395ba2c4b8e/manifest.webapp`.
+**Preserve the installed ID for subsequent updates; do not generate another app.**
+The device-specific UUID in `app://<UUID>/manifest.webapp` is omitted here.
+Use the installed UUID as `TV_APP_ID`.
 First deployment was via a temporary Node RDP client using `/usr/bin/nc`
 as transport. Direct Node TCP returned EHOSTUNREACH; nc worked. Protocol
 operations were checked against Firefox 45 ESR's bundled webapps actor.
