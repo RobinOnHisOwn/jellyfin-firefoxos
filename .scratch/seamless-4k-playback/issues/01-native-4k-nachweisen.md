@@ -12,3 +12,7 @@
 - [ ] Bei offenem Nachweis ist der nächste trennscharfe Test benannt. Bei belegter Unmöglichkeit bleiben 04 und 05 bis zur Neubewertung mit dem Nutzer gesperrt. Kein Ausweichen auf externe Player, DLNA oder Zusatzhardware.
 
 **Freigabe:** Dieses Ticket erlaubt keinen TV-Zugriff, keine Installation und keine Serveränderung. Vor jedem TV-Zugriff frische Freigabe einholen; keine parallelen Verbindungen oder automatischen Wiederverbindungen. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Native Ausgabe offen.** Im [Panasonic-Versuch](../../../docs/journal/2026-12-23-continuous-candidate.md) meldete das Videoelement 1920 × 1080 beim 2160p-Profil. Das belegt weder native 4K-Ausgabe noch deren Unmöglichkeit. Für den Vergleich fehlen ein echtes 4K-SDR-Testbild mit feinen Linien und eine hochskalierte Full-HD-Variante desselben Bildes. Decoderauflösung und am Panel unterscheidbare Details getrennt prüfen.

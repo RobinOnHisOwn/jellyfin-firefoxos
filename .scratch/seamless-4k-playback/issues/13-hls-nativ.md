@@ -12,3 +12,7 @@
 - [ ] Ergebnis je geprüftem Format mit Abbruchgrund dokumentieren. Eine nicht erreichbare Wiedergabeliste ist kein negativer Decodernachweis. Nur bestätigte Wiedergabe mit passendem Nachweis aus 11 qualifiziert diesen Weg für 16.
 
 **Freigabe:** Kein TV-Zugriff, keine Installation und keine Serveränderung durch dieses Ticket. Vor jedem TV-Versuch frische Freigabe und Vorprüfung gemäß PRD-001, Abschnitt 15. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Alternativer Weg, nicht nachgewiesen.** `app/player.js` lädt die HLS-Segmente selbst. Damit ist die native Wiedergabe durch den Fernseher nicht geprüft. Es fehlt ein kontrollierter TV-Lauf je geprüftem Segmentformat. Für geschützte Folgeabrufe bleibt das Hindernis aus [11](11-native-authentifizierung.md); der Weg über 15 ist davon unabhängig.

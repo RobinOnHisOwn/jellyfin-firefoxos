@@ -12,3 +12,7 @@
 - [ ] Für 16 nur tatsächlich bestätigte Wiedergabe werten. Der Testclip belegt weder geschützte Jellyfin-Abrufe (11) noch die Full-HD-Abnahme (03).
 
 **Freigabe:** Kein TV-Zugriff, keine Installation und keine Serveränderung durch dieses Ticket. Vor jedem TV-Versuch frische Freigabe und Vorprüfung gemäß PRD-001, Abschnitt 15. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Alternativer Weg, nicht nachgewiesen.** [11](11-native-authentifizierung.md) belegt ein Hindernis bei geschützten Bereichsanfragen, keine fehlende MP4-Unterstützung. Ein lokaler Probeclip ersetzt den offenen HTTPS-Test mit Bereichsanfragen, Pause und Sprung am TV nicht. Für den Weg über 15 ist dieser Versuch nicht erforderlich.

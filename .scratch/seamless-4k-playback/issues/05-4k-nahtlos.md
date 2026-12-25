@@ -12,3 +12,7 @@
 - [ ] Ein verkürzter Lauf, ein Qualitätsrückfall oder bloßer Fortschritt der Medienuhr zählt nicht als Erfolg.
 
 **Freigabe:** Dieses Ticket erlaubt keinen TV-Zugriff, keine Installation und keine Serveränderung. Vor jedem TV-Zugriff frische Freigabe einholen; keine parallelen Verbindungen oder automatischen Wiederverbindungen. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Beide Vergleichsläufe fehlen.** Die [zehn Minuten mit dem Worker](../../../docs/journal/2026-12-23-continuous-candidate.md) liefen mit gemeldeten 1920 × 1080. Für die Abnahme sind 03 und 04 sowie zehn Minuten ohne Bild- oder Tonaussetzer in nativem 4K mit demselben App-Stand erforderlich.

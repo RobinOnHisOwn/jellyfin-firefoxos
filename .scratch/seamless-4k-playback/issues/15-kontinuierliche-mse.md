@@ -42,3 +42,7 @@
 **Wiederholung mit 1.408 MiB Gesamtbudget (17:35–18:06 UTC):** Bei 84,28 → 74,28 s endete der Vorlauf bei 74,52 s. Alle 2.694 Messpaare danach zeigten Fortschritt. Letzter Messwert 29:59,60, höchster privater App-Speicher 157,1 MiB. Keine Abschlussmessung, TV-seitige Bereinigung unbestätigt, lokale Verbindung beendet. Laut Rückmeldung wurde der Fernseher ausgeschaltet. Ob die App zuvor zur Detailseite zurückkehrte und wann das Gerät im Verhältnis zum Messabbruch ausgeschaltet wurde, ist unbekannt. Siehe Kandidatenjournal „Panasonic: last confirmed position 29:59.60“. 16 bleibt gesperrt.
 
 **Freigabe:** Kein TV-Zugriff, keine Installation und keine Serveränderung durch dieses Ticket. Vor jedem TV-Versuch frische Freigabe und Vorprüfung gemäß PRD-001, Abschnitt 15. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Fünf von sechs Kriterien belegt.** Im [Zehn-Minuten-Versuch](../../../docs/journal/2026-12-23-continuous-candidate.md) blieb der noch nicht abgespielte Bereich in allen 953 aufeinanderfolgenden Messpaaren erhalten. Die 25 Videomuster pro Sekunde im Eingang belegen nicht die ausgegebene Bildrate. Es fehlt der Nachweis unveränderter Bildrate und Qualität bei gleichem Profil auf dem Panasonic. Die spätere Integration allein erfüllt dieses Kriterium nicht.

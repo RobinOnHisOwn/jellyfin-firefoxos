@@ -13,3 +13,7 @@
 - [ ] Pro Lauf sind Build, Qualitätsprofil, tatsächliche Auflösung, Bildrate, Bitrate, Dauer, Ressourcenbeobachtung, Zuschauerurteil und Endgrund dokumentiert. Jede Anforderung erhält ein belegtes Urteil: bestanden, nicht bestanden oder offen. Kein Gesamterfolg bei offenen Nachweisen.
 
 **Freigabe:** Dieses Ticket erlaubt keinen TV-Zugriff, keine Installation und keine Serveränderung. Vor jedem TV-Zugriff frische Freigabe einholen; keine parallelen Verbindungen oder automatischen Wiederverbindungen. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Gesamtabnahme offen.** Der [letzte Langversuch](../../../docs/journal/2026-12-23-continuous-candidate.md) endete in der Aufzeichnung bei 29:59,60 ohne bestätigten Abschluss. Weder dieser Versuch mit Sprung noch ein Folgenwechsel ersetzt zwei vollständige Filme. Nach 05–09 fehlen die protokollierten Läufe in Full HD und nativem 4K SDR mit Zuschauerurteil zu Bild und Ton.

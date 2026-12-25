@@ -12,3 +12,7 @@
 - [ ] Wiedergabe lässt sich aus der App stoppen; die Bedienung kehrt zum Titel zurück. HDR und 50/60 fps sind keine Voraussetzung. Die unterbrechungsfreie Dauerprüfung folgt in 05 und 10.
 
 **Freigabe:** Dieses Ticket erlaubt keinen TV-Zugriff, keine Installation und keine Serveränderung. Vor jedem TV-Zugriff frische Freigabe einholen; keine parallelen Verbindungen oder automatischen Wiederverbindungen. Nachweise ohne Zugangsdaten, private Medienpfade oder Stream-URLs.
+
+## Comments
+
+**2026-12-25 · 0.6.18:** **Profil vorhanden, Ausgabe nicht belegt.** `tests/client.mjs` prüft die Anforderung von 3840 × 2160, nicht die Darstellung. Nach 01 fehlt ein Lauf mit echtem 4K SDR bei 30 fps samt Ton, erhaltener Bildrate und Nachweis der nativen Paneldarstellung.
