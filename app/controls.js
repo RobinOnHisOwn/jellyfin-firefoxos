@@ -25,6 +25,7 @@
     var skip = node('div', 'skipSegment');
     var rows = [], cursor = 0, requests = [], chapters = [], segments = [];
     var closed = false, previous, next, transition, activeSegment;
+    var endMode = item.Type === 'Episode' ? 'afterEpisode' : 'after';
     var title = (item.SeriesName ? item.SeriesName + ' · ' : '') + (item.Name || 'Jellyfin');
     var heading = node('div', 'nowPlaying', title);
     controls.appendChild(resolution);
@@ -32,7 +33,7 @@
     controls.appendChild(status);
     timeline.setAttribute('aria-label', 'Fortschritt');
     seekBar.id = 'seekBar';
-    seekBar.setAttribute('aria-label', 'Position · links/rechts 10 Sekunden springen');
+    seekBar.setAttribute('aria-label', 'Position · links/rechts etwa 12 Sekunden springen');
     seekBar.appendChild(timeline);
     controls.appendChild(seekBar);
     controls.appendChild(bar);
@@ -55,12 +56,12 @@
         selection.sourceId = stream.tracks.sourceId;
         transition = { item: item, start: fallback.position, selection: selection };
       }
-      if (ended && prefs.after === 'Wiederholen') {
+      if (ended && prefs[endMode] === 'Wiederholen') {
         delete selection.autoMax;
         selection.paused = false;
         transition = { item: item, start: 0, selection: selection };
       }
-      if (ended && prefs.after === 'Nächste Folge' && next) transition = { item: next, start: 0 };
+      if (ended && prefs[endMode] === 'Nächste Folge' && next) transition = { item: next, start: 0 };
       finish(fallback ? null : error, transition);
     }, selection);
 
@@ -187,10 +188,10 @@
         return btn;
       }
       if (chapters.length) button('Vorheriges Kapitel', '|◀', function () { chapterJump(-1); });
-      button('10 Sekunden zurück', '−10 s', function () { stream.key(37); });
+      button('Etwa 12 Sekunden zurück', '−12 s', function () { stream.key(37); });
       toggle = button('Wiedergabe oder Pause', '', function () { stream.key(179); });
       toggle.id = 'togglePlayback';
-      button('10 Sekunden vor', '+10 s', function () { stream.key(39); });
+      button('Etwa 12 Sekunden vor', '+12 s', function () { stream.key(39); });
       if (chapters.length) button('Nächstes Kapitel', '▶|', function () { chapterJump(1); });
       function shortcut(label) {
         var btn = node('button', '', label);
@@ -280,7 +281,7 @@
       if (next) action('Nächste Folge: ' + next.Name, function () { changeEpisode(next); });
       var after = [choice('Stopp', 'Stopp'), choice('Wiederholen', 'Wiederholen')];
       if (item.Type === 'Episode') after.push(choice('Nächste Folge', 'Nächste Folge'));
-      row('Am Ende', after, item.Type !== 'Episode' && prefs.after === 'Nächste Folge' ? 'Stopp' : prefs.after, function (mode) { prefs.after = mode; savePreference(); });
+      row('Am Ende', after, prefs[endMode], function (mode) { prefs[endMode] = mode; savePreference(); });
       if ('playbackRate' in video) {
         row('Tempo', [0.5, 0.75, 1, 1.25, 1.5, 2].map(function (rate) { return choice(rate, rate + '×'); }),
           prefs.rate, function (value) { video.playbackRate = value; prefs.rate = value; savePreference(); });
@@ -297,7 +298,7 @@
       update(); focusRow(initial);
     }
     function key(code, name) {
-      var direction = ['ArrowLeft', 'ArrowUp', 'ArrowRight', 'ArrowDown'].indexOf(name);
+      var direction = ['Left', 'Up', 'Right', 'Down'].indexOf((name || '').replace(/^Arrow/, ''));
       if (direction >= 0) code = direction + 37;
       if (name === 'Enter' || name === 'Accept') code = 13;
       if (code === 179 || name === 'MediaPlayPause' || name === 'MediaPlay' || name === 'MediaPause') {
@@ -321,16 +322,18 @@
         if (code !== 13 || stream.ready() || transport.indexOf(focused) >= 0) barKey(code);
         return true;
       }
-      if (code === 13) { openBar(); return true; }
-      if (stream.ready()) {
-        if (code === 38 && activeSegment) stream.seek(activeSegment.EndTicks / ticks);
-        else if (code === 38 || code === 40) openMenu();
-        else if (code === 176 || name === 'MediaTrackNext') changeEpisode(next);
-        else if (code === 177 || name === 'MediaTrackPrevious') changeEpisode(previous);
-        else return stream.key(code, name);
+      if (code === 13 || code === 37 || code === 39) return stream.key(code, name);
+      if (code === 38) {
+        if (stream.ready() && activeSegment) stream.seek(activeSegment.EndTicks / ticks);
+        else openBar();
         return true;
       }
-      return stream.key(code, name);
+      if (!stream.ready()) return stream.key(code, name);
+      if (code === 40) openMenu();
+      else if (code === 176 || name === 'MediaTrackNext') changeEpisode(next);
+      else if (code === 177 || name === 'MediaTrackPrevious') changeEpisode(previous);
+      else return stream.key(code, name);
+      return true;
     }
     video.muted = prefs.muted;
     video.style.transform = 'scale(' + prefs.zoom + ')';

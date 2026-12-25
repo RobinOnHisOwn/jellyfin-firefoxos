@@ -23,6 +23,13 @@
     var event = new KeyboardEvent('keydown', { key: key, bubbles: true, cancelable: true });
     document.activeElement.dispatchEvent(event);
   }
+  function remoteOK() {
+    press('Enter');
+    var event = document.createEvent('KeyboardEvent');
+    event.initKeyEvent('keypress', true, true, window, false, false, false, false, 13, 0);
+    document.activeElement.dispatchEvent(event);
+    document.activeElement.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  }
   try {
     if (document.getElementById('skip')) {
       press('ArrowRight');
@@ -138,10 +145,26 @@
     check(upNext.url.indexOf('/Shows/NextUp?') !== -1 && /seriesId=s1/.test(upNext.url), 'next up for this series');
     seasons.status = 200; seasons.responseText = '{"Items":[{"Id":"s2","Type":"Season","Name":"Staffel 2","SeriesId":"s1"}]}'; seasons.onload();
     upNext.status = 200;
-    upNext.responseText = '{"Items":[{"Id":"ep3","Type":"Episode","SeriesId":"s1","ParentIndexNumber":2,"IndexNumber":3,"Name":"Testfolge"}]}';
+    upNext.responseText = '{"Items":[{"Id":"ep3","Type":"Episode","SeriesId":"s1","ParentIndexNumber":2,"IndexNumber":3,"Name":"Testfolge","UserData":{"PlaybackPositionTicks":120000000}}]}';
     upNext.onload();
     check(document.activeElement.id === 'play' && /Weiterschauen.*S2 E3/.test(document.activeElement.textContent), 'series continue selected');
     selected(document.activeElement);
+    var originalPlayer = window.JellyfinPlayer, seriesStarts = 0;
+    window.JellyfinPlayer = function (client, item, start, video, status, finish) {
+      check(item.Id === 'ep3' && start === 12, 'series plays the saved episode and position');
+      return { open:function () { seriesStarts++; }, ready:function () { return true; }, key:function () { finish(); return true; } };
+    };
+    remoteOK();
+    check(seriesStarts === 1 && document.activeElement.className === 'player', 'series OK starts exactly once');
+    press('Escape');
+    window.JellyfinPlayer = originalPlayer;
+    seasons = requests.pop(); upNext = requests.pop();
+    seasons.status = 200; seasons.responseText = '{"Items":[{"Id":"s2","Type":"Season","Name":"Staffel 2","SeriesId":"s1"}]}'; seasons.onload();
+    upNext.status = 200; upNext.responseText = '{"Items":[]}'; upNext.onload();
+    var first = requests.pop();
+    check(first.url.indexOf('/Shows/s1/Episodes?') !== -1, 'empty NextUp requests first episode');
+    first.status = 200; first.responseText = '{"Items":[{"Id":"ep1","Type":"Episode","SeriesId":"s1","ParentIndexNumber":1,"IndexNumber":1}]}'; first.onload();
+    check(document.activeElement.id === 'play' && /Abspielen.*S1 E1/.test(document.activeElement.textContent), 'first episode is playable');
     press('ArrowDown'); check(document.activeElement.className === 'card', 'season still reachable');
     press('Escape'); page = requests.pop();
     check(/startIndex=24/.test(page.url), 'return from series to same page');
@@ -207,29 +230,33 @@
     }
     check(document.activeElement.id === 'play', 'restore focus after player');
     // Exercise the real menu DOM even when ESR has no H.264 decoder.
-    var originalPlayer = window.JellyfinPlayer, toggles = 0;
-    function remoteOK() {
-      press('Enter');
-      var event = document.createEvent('KeyboardEvent');
-      event.initKeyEvent('keypress', true, true, window, false, false, false, false, 13, 0);
-      document.activeElement.dispatchEvent(event);
-    }
+    var toggles = 0, seconds = 84;
     window.JellyfinPlayer = function (client, item, start, video, status, finish) {
       return { tracks: {Audio:[],Subtitle:[]}, ready:function () { return true; },
         paused:function () { return toggles % 2 === 1; },
-        position:function () { return 84; }, duration:function () { return 120; },
+        position:function () { return seconds; }, duration:function () { return 120; },
         open:function () {}, key:function (code) {
-          if (code === 179) toggles++; else finish();
+          if (code === 179 || code === 13) toggles++;
+          else if (code === 39) seconds += 12;
+          else if (code === 37) seconds -= 12;
+          else finish();
           return true;
         } };
     };
-    press('Enter'); remoteOK();
-    check(toggles === 0, 'opening controls toggled playback: ' + toggles);
-    remoteOK(); check(toggles === 1 && document.activeElement.textContent === 'Weiter', 'pause toggle count ' + toggles);
-    remoteOK(); check(toggles === 2 && document.activeElement.textContent === 'Pause', 'resume toggle count ' + toggles);
+    remoteOK(); check(toggles === 0, 'starting playback must not pause');
+    remoteOK(); check(toggles === 1 && document.activeElement.className === 'player', 'one OK pauses directly');
+    press('ArrowRight'); check(seconds === 96 && toggles === 1, 'forward while paused');
+    press('ArrowLeft'); check(seconds === 84 && toggles === 1, 'rewind while paused');
+    remoteOK(); check(toggles === 2, 'one OK resumes directly');
+    press('ArrowUp'); check(toggles === 2, 'opening controls does not pause');
+    remoteOK(); check(toggles === 3 && document.activeElement.textContent === 'Weiter', 'one button pause');
+    remoteOK(); check(toggles === 4 && document.activeElement.textContent === 'Pause', 'one button resume');
     var playPause = document.getElementById('togglePlayback');
-    check(playPause && document.activeElement === playPause, 'first OK selects play/pause');
+    check(playPause && document.activeElement === playPause, 'up selects play/pause');
     selected(playPause);
+    press('ArrowLeft'); check(document.activeElement.textContent === '−12 s', 'rewind label');
+    press('ArrowRight'); press('ArrowRight'); check(document.activeElement.textContent === '+12 s', 'forward label');
+    press('ArrowLeft');
     var barBox = playPause.getBoundingClientRect();
     check(barBox.height >= 50 && barBox.bottom < innerHeight * .95, 'visible playback controls');
     press('ArrowUp'); check(document.activeElement.id === 'seekBar', 'focus timeline');

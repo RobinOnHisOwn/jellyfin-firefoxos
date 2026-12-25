@@ -167,7 +167,8 @@ function arm(root, install, token, plan) {
             v.buffered.start(0) > last - 10 || v.buffered.end(0) < last) return false;
         sought = Math.round(last * 1000);
         commandAt = root.performance.now();
-        if (!stream.key(37, 'ArrowLeft')) return false;
+        // Keep the 84 → 74 s preroll comparison independent of block-aligned remote keys.
+        if (!stream.seek(last - 10)) return false;
       }
       if (stream && last >= plan.goal) {
         phase = 'complete';

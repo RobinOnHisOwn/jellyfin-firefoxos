@@ -53,14 +53,17 @@ function restored(){
 }
 assert.equal(boot().requests.length,0);
 const old=boot({server});assert.equal(old.requests.length,0);assert.equal(old.find(n=>n.id==='server').value,server);
-function qualityFor(userId,height){
-  const store=new Map([[key,JSON.stringify(record)],['jellyfin.playback',JSON.stringify({server,userId,height})]]);
+function movieDetail(prefs){
+  const store=new Map([[key,JSON.stringify(record)],['jellyfin.playback',JSON.stringify({server,...prefs})]]);
   const s=boot(store);
   s.reply(s.requests[0],200,{Id:'u1'});
   s.reply(s.requests.find(r=>r.url.includes('/UserItems/Resume')),200,{Items:[{Name:'Demo',Type:'Movie',Id:'abc',MediaStreams:[{Type:'Video',Height:2160}]}]});
   s.find(n=>n.className==='card').click();
   assert.equal(s.find(n=>n.textContent.startsWith('Player:')),null,'no player switch without Worker and Blob');
-  return s.find(n=>n.id==='quality').textContent;
+  return s;
+}
+function qualityFor(userId,height){
+  return movieDetail({userId,height}).find(n=>n.id==='quality').textContent;
 }
 assert.match(qualityFor('u1',720),/720p/);
 assert.match(qualityFor('u1',2160),/4K.*2160p/);
@@ -68,6 +71,14 @@ assert.match(qualityFor('u1','auto'),/Auto/);
 assert.match(qualityFor('u1',1080),/1080p/);
 assert.match(qualityFor('u1',999),/Auto/);
 assert.match(qualityFor('u2',720),/Auto/);
+// Older versions saved the global default Stopp even on a quality-only change.
+for(const [saved,expected] of [[{after:'Stopp'},'Nächste Folge'],[{afterEpisode:'Stopp'},'Stopp']]){
+  const s=movieDetail({userId:'u1',...saved});
+  s.find(n=>n.id==='quality').click();
+  const prefs=JSON.parse(s.store.get('jellyfin.playback'));
+  assert.equal(prefs.afterEpisode,expected);
+  assert.equal(prefs.after,'Stopp','movies stop independently');
+}
 const first=restored();
 const reopened=boot(first.store);
 assert.equal(reopened.requests[0].url,server+'/Users/Me','a new app context restores the saved login');

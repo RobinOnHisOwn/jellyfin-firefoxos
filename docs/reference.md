@@ -6,13 +6,13 @@ Aktuelle Einstiegs- und Buildbefehle stehen in der [README](../README.md). Diese
 
 Mit ←/→ durch die Titel und am Rand zu **Vorherige Seite** bzw. **Nächste Seite** wechseln, mit OK bestätigen. Pro Seite werden bis zu 24 Titel geladen. Zurück aus den direkt geöffneten Titeldetails lädt dieselbe Seite und wählt den Titel erneut aus, sofern er noch dort steht. Die Suche startet ab zwei Zeichen. Die Startseite zeigt weiterhin je zwölf Einträge unter „Weiterschauen“ und „Zuletzt hinzugefügt“.
 
-**Weiterschauen** steht auf der Serienseite über den Staffeln. Jellyfin wählt über `/Shows/NextUp` für das angemeldete Profil und die geöffnete Serie eine Folge aus. OK setzt eine angefangene Folge fort oder startet die nächste bei null. Stopp führt zurück zur Serie. Ohne passende Antwort bleibt die manuelle Staffelauswahl verfügbar.
+**Weiterschauen** steht auf der Serienseite über den Staffeln. Jellyfin wählt über `/Shows/NextUp` für das angemeldete Profil und die geöffnete Serie eine Folge aus. OK setzt eine angefangene Folge fort oder startet die nächste bei null. Stopp führt zurück zur Serie. Bei leerem Vorschlag fragt die App die erste verfügbare Folge ab und bietet sie als **Abspielen** an. Die Staffelauswahl bleibt auch bei einem Serverfehler verfügbar.
 
 Poster werden über authentifizierte HTTPS-Anfragen geladen, nicht über Token in der Bild-URL. Fehlt ein Bild oder ist es nicht lesbar, bleibt die Textkarte nutzbar. Es gibt keinen dauerhaften Bibliotheks- oder Bildcache in der App.
 
 ## Experimenteller Player
 
-Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. Die Play/Pause-Taste der Fernbedienung schaltet unmittelbar um. OK öffnet die Playerleiste. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin. Im TV-Test protokollierte der Server die korrekte absolute Stoppposition (165,36 s). Ob diese Position nach einem Neustart zum Fortsetzen verfügbar ist, wurde nicht geprüft.
+Film oder Folge öffnen, **Abspielen** wählen. Bei vorhandener Position: **Fortsetzen** oder **Von vorn**. OK und die Play/Pause-Taste der Fernbedienung schalten direkt zwischen Pause und Wiedergabe um, ohne die Playerleiste zu öffnen. Die Anwendung meldet Start, Fortschritt und Ende an Jellyfin. Im TV-Test protokollierte der Server die korrekte absolute Stoppposition (165,36 s). Ob diese Position nach einem Neustart zum Fortsetzen verfügbar ist, wurde nicht geprüft.
 
 Erfordert HTTPS, Transcoding-Berechtigung, Worker, Blob und MediaSource für H.264/AAC in einem gemeinsamen fMP4-Puffer. Auf der Detailseite oder im Player zwischen **Auto** (Standard), **1080p/30** (3 Mbit/s Video), **720p/30** (2 Mbit/s) und **4K · 2160p/30** (15 Mbit/s, H.264 Level 5.1) wechseln. Das sind Obergrenzen. 4K ist experimentell: Der Client prüft den MSE-Codec und hält weniger Segmente im Speicher. Die im Menü angezeigte Videoauflösung ist nicht die Ausgabeauflösung des Panels. Die TV-App meldete bisher einen 1920×1080-Viewport; ein 4K-Stream belegt keine native 4K-Ausgabe. Der Server muss auch für kompatible Dateien transcodieren. Kein Direct Play oder Live-TV.
 
@@ -29,12 +29,14 @@ Ist die gespeicherte Stufe für diesen Titel zu hoch, gilt Auto, ohne die Einste
 
 | Taste | Ohne Leiste | Mit Leiste |
 | --- | --- | --- |
-| OK | Leiste öffnen und Play/Pause auswählen, ohne umzuschalten | Auswahl aktivieren |
-| ←/→ | Zehn Sekunden springen | Schaltfläche wählen, auf der Zeitleiste zehn Sekunden springen |
-| ↑ | Angezeigten Abschnitt überspringen, sonst Menü öffnen | Von den Schaltflächen zur Zeitleiste |
+| OK | Pausieren oder weiterspielen | Auswahl aktivieren |
+| ←/→ | Drei Segmente springen (ca. 12 s) | Schaltfläche wählen, auf der Zeitleiste drei Segmente springen |
+| ↑ | Angezeigten Abschnitt überspringen, sonst Playerleiste öffnen | Von den Schaltflächen zur Zeitleiste |
 | ↓ | Menü öffnen | Von der Zeitleiste zu Play/Pause, dann zu Tonspur, Untertiteln, Qualität und Menü |
 | Zurück | Wiedergabe beenden | Leiste schließen |
 | Stop | Wiedergabe beenden | Wiedergabe beenden |
+
+**±12 s**: Pfeile, Spultasten und die beiden Sprungbuttons zählen ab dem aktuellen Segment drei Blöcke vor oder zurück. Bei vier Sekunden pro Segment wird aus 84,24 s also 72,00 s oder 96,00 s. Die tatsächliche Sprungweite hängt von der Position im Segment, den Segmentlängen und der Nähe zum Anfang oder Ende ab. Das Ziel liegt auf einem Segmentanfang, ohne stummen Vorlauf. Fortsetzen, Kapitel und die Positionswahl behalten ihre exakten Ziele.
 
 Während eines Quellenwechsels merkt sich der Player, ob er pausiert bleiben oder weiterspielen soll. Die Leiste verschwindet nach fünf Sekunden ohne Eingabe bei laufendem Video. Im Menü wählen ↑/↓ die Zeile und ←/→ den Wert. OK übernimmt ihn, Zurück verwirft ihn und kehrt zum Auslöser zurück. Lange Listen folgen dem Fokus ohne sichtbare Scrollleiste. Größere Sprünge über **Position** (5 %-Schritte), **Kapitel** oder **Von vorn** im Menü.
 
@@ -42,7 +44,9 @@ Im Menü lassen sich Qualität, Tonspur und Untertitel bei laufendem oder pausie
 
 **Auto** prüft die MSE-Codec-Meldung und beginnt mit der höchsten unterstützten Stufe (2160p → 1080p → 720p), unabhängig von der CSS-Viewportgröße. Ein positives Codec-Ergebnis ist keine Decoder-Garantie. Bei Decoder-/Pufferfehlern kann Auto eine neue Transcoding-Sitzung auf der nächsten niedrigeren Stufe öffnen, höchstens zweimal. Position, Pause und Spurauswahl bleiben dabei erhalten; die Präferenz bleibt Auto. Die nächste neue Wiedergabe beginnt wieder oben. Bei Anmeldung, Netzwerk, Playlistfehlern, Abbruch oder Ende wird dadurch kein neuer Versuch gestartet. Kein kontinuierliches Bandbreiten-ABR oder automatischer Wiederaufstieg während derselben Wiedergabe. Bereits gespeicherte feste Qualitätswerte werden nicht überschrieben.
 
-Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung, Zoom und **Am Ende** (Stopp, Wiederholen oder bei Serien nächste Folge). Autoplay ist zunächst aus. Qualität, Tempo, Zoom und „Am Ende“ bleiben in `jellyfin.playback` für die zuletzt gespeicherte Kombination aus Server und Benutzer-ID erhalten. Die Stummschaltung gilt nur für die Sitzung; Spurindizes werden nicht auf andere Folgen übertragen. Das Menü zeigt die vom Videoelement gemeldete Auflösung. [Funktionsvergleich und Quellen](plans/2026-12-20-player-controls.md).
+**Am Ende** gilt getrennt für Serien und Filme. Serien starten ab 0.6.14 standardmäßig die nächste von Jellyfin gelieferte Folge bei null, auch beim Staffelwechsel. Das gilt nach dem Update auch bei bisher gemeinsam gespeichertem „Stopp“. Ohne Folge, nach manuellem Stopp oder bei einem Fehler startet keine neue Folge. Filme stoppen standardmäßig. Im Menü lässt sich für beide „Stopp“ oder „Wiederholen“ wählen.
+
+Weitere Optionen: Tempo (0,5–2×, wenn vom Browser angeboten), Stummschaltung und Zoom. Qualität, Tempo, Zoom und „Am Ende“ bleiben in `jellyfin.playback` für die zuletzt gespeicherte Kombination aus Server und Benutzer-ID erhalten. Die Stummschaltung gilt nur für die Sitzung; Spurindizes werden nicht auf andere Folgen übertragen. Das Menü zeigt die vom Videoelement gemeldete Auflösung. [Funktionsvergleich und Quellen](plans/2026-12-20-player-controls.md).
 
 Bei Netzwerkfehlern, Zeitüberschreitung und HTTP 500/502/503/504 versucht der Player, die HLS-Playlist oder das betroffene Segment nach einer und zwei Sekunden erneut abzurufen. Stopp oder ein Sprung zu einer neuen Quelle bricht ausstehende Segmentabrufe und deren Wiederholungen ab. Bei längeren Ausfällen kann die Wiedergabe weiterhin abbrechen.
 
