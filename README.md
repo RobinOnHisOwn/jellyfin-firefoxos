@@ -5,6 +5,15 @@ Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimen
 
 **Stand (25.12.2026):** **0.6.18** startet den Decoder nach einer Pause an der bisherigen Position neu. Wie beim Spulen kann das Laden kurz dauern. Liegt die Pause mitten im Segment, ist dessen Anfang noch einmal ohne Ton zu sehen. [Beobachtung und Tests](docs/journal/2026-12-25-pause-resume.md). Der kontinuierliche Player bleibt der einzige Wiedergabeweg. Bei vollem Pufferfenster wechselt er die Medienquelle, ohne dauerhaft auf kleinere Puffer zurückzufallen. Dabei kann die Wiedergabe kurz stocken. Die Version wurde noch nicht am TV geprüft. Ein ganzer Film ohne Unterbrechung und native 4K-Ausgabe sind nicht nachgewiesen. [Bisherige Messungen](docs/journal/2026-12-23-continuous-candidate.md).
 
+## App ausrollen: welcher Weg?
+
+- **Erstinstallation:** über [WebIDE](#erstinstallation-mit-webide). Die TV-CLI installiert keine neue App.
+- **Vorhandene App lokal aktualisieren:** [TV verbinden, prüfen und Update bestätigen](#vorhandene-tv-app-aktualisieren). Dafür sind weder Push noch GitHub Actions nötig.
+- **Automatischer Rollout:** Nach Integration auf `main` installiert [GitHub Actions](#github-actions--automatischer-tv-rollout) das geprüfte Paket. Ein Feature-Branch-Push oder PR installiert nichts; die Freigabe am TV bleibt nötig.
+- **CLI bedienen:** [Befehlsübersicht und Verbindungsmodi](#tv-verbindung-wählen), [Live-Diagnose](#wiedergabe-live-diagnostizieren).
+
+Für alle lokalen Wege gelten die folgenden Nix-/devenv-Voraussetzungen.
+
 ## Schnellstart ohne Fernseher
 
 Voraussetzungen: **Nix** und **devenv ≥ 2.4**. Kein Node/npm-Setup nötig.
@@ -43,6 +52,23 @@ Quellen ändern, Tests wiederholen. Kein Versionssprung für reine Tooling-/Doku
 
 `devenv.yaml` legt die Inputs fest, `devenv.lock` friert sie ein. `devenv.nix` definiert Paket, Checks und Werkzeuge. Lokale Overrides gehören in `devenv.local.nix` bzw. `devenv.local.yaml`, nicht in den Commit. Geheimnisse nicht in Nix-Konfiguration oder Nix-Dotenv laden: Sie können im Store landen.
 
+## Erstinstallation mit WebIDE
+
+Die TV-CLI aktualisiert nur die bekannte App auf **192.168.178.63**. Ist sie dort noch nicht installiert, den grafischen WebIDE-Weg verwenden:
+
+1. TV einschalten, Devtools im vertrauenswürdigen LAN aktivieren und andere Debugger-Verbindungen schließen.
+2. Im Projekt die isolierte WebIDE starten:
+
+   ```sh
+   devenv shell -- webide 192.168.178.63
+   ```
+
+3. In WebIDE **Remote Runtime → `10.0.2.100:52222`** wählen. Das ist die Weiterleitung in der VM, nicht die TV-IP. Nur die eigene Verbindungsanfrage am TV bestätigen.
+4. **Open App → Open Packaged App → `/app`** wählen, die Validierung prüfen und **Install and Run** (▶) ausführen. Keine System-App ersetzen; bei einem vorhandenen gleichnamigen Eintrag zuerst dessen Identität klären.
+5. Nach Abschluss trennen, WebIDE schließen und Devtools am TV abschalten. Erst danach mit echten Zugangsdaten anmelden.
+
+Die veraltete WebIDE nur für diesen lokalen Debugger nutzen, nicht zum Surfen. Für spätere Updates dieselbe App-ID beibehalten; keine Deinstallation als Updateweg. [Details zu Installation, Profil und Isolation](docs/reference.md#webide-und-installation).
+
 ## GitHub Actions → automatischer TV-Rollout
 
 **Push auf `main` → Tests und Firefox-Smoke → geprüftes ZIP → automatischer LAN-Deploy.** PRs bekommen nur gehostete Tests, keinen LAN-Runner. Ein manueller Workflow-Lauf baut ein ZIP, installiert aber nichts.
@@ -74,7 +100,44 @@ Unter **Actions → Jellyfin TV → Run workflow** mit Branch `main` und passend
 
 ## TV-Verbindung wählen
 
-Nur im vertrauten LAN und mit Freigabe am Gerät. Alle lokalen TV-Befehle benötigen ein interaktives Terminal und verwenden denselben festgelegten TV.
+Nur im vertrauten LAN und mit Freigabe am Gerät. Befehle mit TV-Verbindung benötigen ein interaktives Terminal und verwenden den festgelegten TV **192.168.178.63:52222**. Jede neue Verbindung braucht eine neue Freigabe; nach einem Abbruch nicht automatisch neu verbinden.
+
+### CLI-Befehle im Terminal
+
+Im Projektverzeichnis ausführen. Hilfe ohne TV-Verbindung:
+
+```sh
+./tv --help
+```
+
+| Befehl | Wirkung |
+| --- | --- |
+| `./tv check` | Lokal prüfen und ZIP, Version und SHA-256 anzeigen; ohne TV |
+| `./tv preview` / `./tv smoke` | Offline-Vorschau bzw. UI-Test in Firefox 45; ohne TV |
+| `./tv connect` | Interaktive Sitzung mit `tv>`-Prompt öffnen |
+| `./tv deploy --dry-run` | Update prüfen, nichts installieren, danach trennen |
+| `./tv deploy` | Nach getippter Versionsbestätigung aktualisieren, danach trennen |
+| `./tv debug stream` | Live-Diagnose bis Enter, danach trennen |
+| `./tv verify RUN_ID` | GitHub-Artefakt mit lokalem Paket vergleichen; ohne TV |
+| `./tv rollout RUN_ID` | Erst vergleichen, dann interaktive Sitzung öffnen; noch keine Installation |
+
+`RUN_ID` durch die numerische GitHub-Actions-Lauf-ID ersetzen. Für `verify`, `rollout` und die automatischen Vergleichstests muss `gh` bei GitHub mit Leserechten für das Repository angemeldet sein. Bei `verify` und `rollout` müssen lokales ZIP und erfolgreicher Lauf zum aktuellen `main` passen.
+
+### Befehle in der offenen Sitzung
+
+Am **`tv>`-Prompt ohne `./tv`** eingeben:
+
+| Befehl | Wirkung |
+| --- | --- |
+| `help` | Verfügbare Sitzungsbefehle anzeigen |
+| `status` | Gerät, installierte App-Version und Laufstatus lesen |
+| `deploy --dry-run` | Geprüftes lokales Paket mit installierter Version vergleichen; kein Upload |
+| `deploy` | Höhere Version nach exakt getippter `UPDATE …`-Bestätigung installieren und starten |
+| `debug stream` | Laufende App diagnostizieren; Enter kehrt zum Prompt zurück |
+| `debug series` / `debug seek` | Gesondert freizugebende [Wiedergabetests](#automatischer-vergleich-nur-nach-ausdrücklicher-freigabe); ändern die Abspielposition |
+| `quit` | Verbindung schließen |
+
+### Eine Sitzung oder Einzelaktion?
 
 - **Mehrere Aktionen (für KI bevorzugt):** `./tv connect` einmal starten, die Anfrage am TV bestätigen und im selben `tv>`-Prompt bleiben. Beispiel: `status` → `deploy --dry-run` → `deploy` → `debug stream` → Enter → `status` → `quit`. Nur ausdrücklich gewünschte Schritte ausführen. `./tv connect 192.168.178.63` bleibt gültig.
 - **Einzelaktion:** `./tv debug stream`, `./tv deploy --dry-run` oder `./tv deploy` öffnet jeweils eine eigene Verbindung und trennt sie danach. Auch direkt erfordert das Update die Versionsbestätigung. Bei offener Sitzung stattdessen den Befehl ohne `./tv` am Prompt eingeben.
