@@ -32,9 +32,9 @@ let
     node ${./tests/probe.mjs} .
     export JELLYFIN_TEST_APP=${app}/app
     node ${./tests/api.mjs}
-    node ${./tests/client.mjs}
-    node ${./tests/stall.mjs}
-    node ${./tests/mse-buffer.mjs}
+    node ${./tests}/client.mjs
+    node ${./tests}/stall.mjs
+    node ${./tests}/mse-buffer.mjs
     node ${./tests/session.mjs}
     ffmpeg -v error -xerror -i clip.mp4 -map 0:v -map 0:a -f null -
     touch "$out"

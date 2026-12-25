@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {init,fragment} from './fmp4.mjs';
 const app=process.env.JELLYFIN_TEST_APP;
 const source=readFileSync(app?app+'/player.js':new URL('../app/player.js',import.meta.url),'utf8');
 function fixture(){
-  let now=0,id=0,media,buffer,end=48;
+  let now=0,id=0,media,buffer,end=0;
   const timers=new Map(),requests=[],finished=[],assignments=[];
   let time=0;
   const video={paused:true,seeking:false,ended:false,playbackRate:1,
     get currentTime(){return time;},set currentTime(value){assignments.push(value);time=value;},
-    buffered:{length:1,start:()=>48,end:()=>end},
+    buffered:{length:1,start:()=>0,end:()=>end},
     play(){this.paused=false;},pause(){this.paused=true;},removeAttribute(){},load(){}};
   const root={Blob,Worker:class{
     postMessage(data,transfer){this.onmessage({data:structuredClone(data,{transfer}).byteLength});}
@@ -31,21 +32,22 @@ function fixture(){
   player.open();
   respond({PlaySessionId:'session',MediaSources:[{Id:'abc',SupportsTranscoding:true,TranscodingSubProtocol:'hls'}]});
   respond(['#EXTM3U','#EXT-X-MAP:URI="hls1/main/-1.mp4"',...Array.from({length:20},(_,i)=>`#EXTINF:4,\nhls1/main/${i}.mp4`),'#EXT-X-ENDLIST'].join('\n'));
-  media.sourceopen();respond(new ArrayBuffer(16));buffer.updateend();
-  for(let n=0;n<5;n++){end+=4;respond(new ArrayBuffer(16));buffer.updateend();}
+  media.sourceopen();respond(Uint8Array.from(init).buffer);buffer.updateend();
+  for(let n=0;n<5;n++){end+=4;respond(Uint8Array.from(fragment(48+4*n)).buffer);buffer.updateend();}
+  assert.deepEqual(assignments,[],'resume must not seek before first play');
   video.onplaying();assignments.length=0;
   return {player,video,buffer,finished,requests,assignments,timers,
-    position(value){time=value;},
+    position(value){time=value-48;},
     tick(ms){const until=now+ms;for(;;){const next=[...timers].filter(([,t])=>t.at<=until).sort((a,b)=>a[1].at-b[1].at)[0];if(!next)break;now=next[1].at;timers.delete(next[0]);next[1].fn();}now=until;}};
 }
-// Exact TV sample: no waiting/error event, playing clock 19.978 ms before available data.
-const gap=fixture();gap.position(47.980022);
+// Move the local buffer head to 4 s: clock 19.978 ms before available data.
+const gap=fixture();gap.video.buffered.start=()=>4;gap.position(51.980022);
 gap.tick(4000);
 assert.deepEqual(gap.assignments,[],'no silent seek across a gap');
 assert.match(gap.finished[0]?.[0]||'',/Videopuffer/);
 assert.equal(gap.timers.size,0,'stop clears progress polling');
 for(const state of ['paused','seeking','ended']){
-  const f=fixture();f.position(47.980022);f.video[state]=true;f.tick(60000);
+  const f=fixture();f.video.buffered.start=()=>4;f.position(51.980022);f.video[state]=true;f.tick(60000);
   assert.equal(f.assignments.length,0,state+' must never auto-seek');assert.equal(f.finished.length,0);f.player.stop();
 }
 for(const position of [48,48.5]){
@@ -56,7 +58,7 @@ for(const position of [48,48.5]){
 }
 const moving=fixture();for(let i=0;i<60;i++){moving.position(48.5+i*0.1);moving.tick(1000);}
 assert.equal(moving.finished.length,0,'a progressing playback must not time out');moving.player.stop();
-const appending=fixture();appending.position(47.980022);appending.buffer.updating=true;appending.tick(4000);
+const appending=fixture();appending.video.buffered.start=()=>4;appending.position(51.980022);appending.buffer.updating=true;appending.tick(4000);
 assert.equal(appending.assignments.length,0,'do not auto-seek during an append');appending.buffer.updating=false;appending.tick(2000);
 assert.deepEqual(appending.assignments,[]);
 assert.match(appending.finished[0]?.[0]||'',/Videopuffer/);

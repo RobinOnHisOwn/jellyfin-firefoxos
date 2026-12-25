@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {init,fragment} from './fmp4.mjs';
 const app=process.env.JELLYFIN_TEST_APP;
 const source=readFileSync(app?app+'/player.js':new URL('../app/player.js',import.meta.url),'utf8');
 const MiB=1024*1024,limit=32*MiB;
-// Minimal fMP4 headers; derive the fake decoder ranges from the actual tfdt writes.
-const box=(type,...parts)=>{const a=Buffer.concat(parts),b=Buffer.alloc(8);b.writeUInt32BE(a.length+8);b.write(type,4);return Buffer.concat([b,a]);};
-const u32=n=>{const b=Buffer.alloc(4);b.writeUInt32BE(n);return b;};
-const full=(version,...parts)=>Buffer.concat([Buffer.from([version,0,0,0]),...parts]);
-const trak=(id,scale)=>box('trak',box('tkhd',full(0,u32(0),u32(0),u32(id),u32(0))),box('mdia',box('mdhd',full(0,u32(0),u32(0),u32(scale),u32(0)))));
-const init=box('moov',trak(1,12800),trak(2,48000));
-const fragment=(s,skew=0)=>box('moof',...[[1,12800],[2,48000]].map(([id,scale])=>box('traf',box('tfhd',full(0,u32(id))),box('tfdt',full(1,u32(0),u32(Math.round(s*scale)+(id===2?skew:0)))))));
 
-function fixture({worker='sync',height=2160,size=4*MiB,sizes,paused=false,count=300,corrupt,start=0,lengths=[]}={},script=source){
+function fixture({worker='sync',muted=true,skew=512,height=2160,size=4*MiB,sizes,paused=false,count=300,corrupt,start=0,lengths=[]}={},script=source){
   const duration=i=>lengths[i]??4,starts=[0];
   for(let i=0;i<count;i++)starts.push(starts[i]+duration(i));
   const writes=[],parts=[],status={parentNode:{style:{}}};
@@ -22,7 +16,7 @@ function fixture({worker='sync',height=2160,size=4*MiB,sizes,paused=false,count=
     const old=closing;closing=null;
     old?.sourceclose?.();
   }
-  const video={style:{visibility:'visible'},readyState:1,get currentTime(){return time;},set currentTime(value){if(this.readyState===0)throw Object.assign(new Error('metadata unavailable'),{name:'InvalidStateError'});writes.push(value);time=value;},paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted:true,
+  const video={style:{visibility:'visible'},readyState:1,get currentTime(){return time;},set currentTime(value){if(this.readyState===0)throw Object.assign(new Error('metadata unavailable'),{name:'InvalidStateError'});writes.push(value);time=value;},paused:true,seeking:false,ended:false,playbackRate:1.25,defaultPlaybackRate:1.25,muted,
     get buffered(){return {length:ranges.length,start:i=>ranges[i][0],end:i=>ranges[i][1]};},
     play(){this.paused=false;this.onplaying();return {catch(fn){rejects.push(fn);}};},
     pause(){this.paused=true;this.onpause?.();},removeAttribute(){delete this.src;},
@@ -46,7 +40,9 @@ function fixture({worker='sync',height=2160,size=4*MiB,sizes,paused=false,count=
             if(data.segment<0)return;
             const view=new DataView(data);
             const from=view.getUint32(48)/12800;
-            assert.equal(view.getUint32(92),from*48000+512,'preserve AAC skew');
+            const audio=view.getUint32(92);
+            if(skew<0)assert.ok(Math.abs(audio/48000-from-skew/48000)<=0.5/12800,'preserve leading AAC within one rounding step');
+            else assert.equal(audio,from*48000+skew,'preserve AAC skew');
             parts.push([data.segment,from]);
             ranges=ranges.length?[[Math.min(ranges[0][0],from),from+duration(data.segment)]]:[[from,from+duration(data.segment)]];
           },
@@ -108,7 +104,7 @@ function fixture({worker='sync',height=2160,size=4*MiB,sizes,paused=false,count=
     const length=lengthOverride??(sizes?sizes[part+1]:part<0?1024:size);
     assert.ok(Number.isInteger(length),'missing size for segment '+part);
     const data=new ArrayBuffer(length);data.segment=part;
-    const header=part<0?init:fragment(starts[part],512), bytes=Buffer.from(data);
+    const header=part<0?init:fragment(starts[part],skew), bytes=Buffer.from(data);
     header.copy(bytes);bytes.writeUInt32BE(length-header.length,header.length);bytes.write('free',header.length+4);
     corrupt?.(bytes,part);
     r.cb(null,data);
@@ -135,6 +131,121 @@ function fixture({worker='sync',height=2160,size=4*MiB,sizes,paused=false,count=
 }
 const failures=[];
 function test(name,run){try{run();console.log('PASS '+name);}catch(e){failures.push(e);console.error('FAIL '+name+': '+e.message);}}
+test('resume 21:15.24 at segment 318 without a native seek or early progress',()=>{
+  const f=fixture({start:1275.24,count:400,size:1024,muted:false});f.settle();
+  assert.deepEqual(f.parts,[[318,0],[319,4]]);
+  assert.deepEqual(f.writes,[]);
+  assert.equal(f.player.position(),1275.24);
+  assert.equal(f.medias[0].duration,328);
+  f.advance(3.21);
+  assert.equal(f.video.muted,true);
+  assert.equal(f.requests.some(r=>r.path.includes('/Sessions/')),false);
+  f.advance(3.26);
+  assert.equal(f.video.muted,false);
+  assert.equal(f.requests.find(r=>r.path==='/Sessions/Playing').body.PositionTicks,12752600000);
+  f.player.stop();
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,12752600000);
+});
+test('resume waits for an asynchronous duration change before the first media append',()=>{
+  const f=fixture({start:1275.24,count:400,size:1024});
+  const media=f.medias[0];
+  Object.defineProperty(media,'duration',{set(){this.buffer.updating=true;}});
+  f.settle(false);f.respond();
+  media.buffer.updating=false;media.buffer.updateend();
+  assert.equal(media.buffer.updating,true);
+  assert.equal(f.pending(),undefined);
+  f.settle();
+  assert.equal(f.player.ready(),true);
+  f.player.stop();
+});
+for(const skew of [-1024,-16])test('FFmpeg resume preserves an AAC lead of '+(-skew)+' samples across fragments',()=>{
+  const f=fixture({start:1275.24,count:400,size:1024,skew});f.settle();
+  assert.equal(f.finished.length,0);
+  assert.equal(f.parts[0][1],Math.round(-skew*12800/48000)/12800);
+  assert.ok(Math.abs(f.medias[0].duration-(328-skew/48000))<1e-9);
+  assert.equal(Math.round((f.parts[1][1]-f.parts[0][1])*12800),4*12800);
+  f.advance(3.5-skew/48000);
+  assert.equal(f.player.position(),1275.5);
+  f.player.stop();
+});
+test('reject a first track more than 50 ms before the selected fragment',()=>{
+  const f=fixture({start:20,count:20,size:1024,skew:-2401});f.settle();
+  assert.match(f.finished[0]?.[0]||'',/Zeitachse/);
+  assert.equal(f.parts.length,0);
+});
+for(const seeking of [true,false])test('buffered forward skip stuck at the target restarts once, seeking='+seeking,()=>{
+  const f=fixture({size:1024,height:1080});f.settle();
+  f.player.key(39);assert.deepEqual(f.writes,[10]);
+  f.video.seeking=seeking;
+  f.poll();f.poll();assert.equal(f.medias[0].readyState,'open');
+  f.poll();f.video.seeking=false;f.settle();
+  assert.equal(f.medias.length,2);
+  assert.equal(f.player.position(),10);
+  assert.equal(f.video.currentTime,0);
+  assert.deepEqual(f.writes,[10]);
+  f.advance(2.2);f.poll();f.poll();f.poll();f.settle();
+  assert.equal(f.medias.length,2);
+  assert.equal(f.player.position(),10.2);
+  f.player.stop();
+});
+test('alternating between adjacent frames is not a successful forward skip',()=>{
+  const f=fixture({size:1024,height:1080});f.settle();f.player.key(39);
+  for(const time of [10.04,10,10.04])f.poll(time);
+  f.settle();
+  assert.equal(f.medias.length,2);
+  assert.equal(f.player.position(),10);
+  f.player.stop();
+});
+test('a successful buffered skip keeps the source and a paused skip never starts playback',()=>{
+  const f=fixture({size:1024,height:1080});f.settle();
+  f.player.key(39);f.advance(10.2);f.poll();f.poll();f.poll();f.settle();
+  assert.equal(f.medias.length,1);
+  f.video.pause();f.player.seek(13);f.settle();
+  assert.equal(f.medias.length,2);assert.equal(f.player.position(),13);
+  assert.equal(f.video.paused,true);assert.deepEqual(f.writes,[10]);
+  f.player.stop();
+});
+test('unbuffered fast-forward cancels an obsolete GET and waits for sourceclose',()=>{
+  const f=fixture({size:1024});f.video.muted=false;f.settle();
+  f.video.currentTime=1;f.video.ontimeupdate();
+  const old=f.pending();
+  f.player.key(39);
+  assert.equal(old.aborted,true);
+  old.onprogress({loaded:9*MiB});old.cb({message:'stale'});
+  assert.equal(f.medias.length,1);
+  assert.equal(f.player.position(),11);
+  f.settle();
+  assert.deepEqual(f.parts.slice(-2),[[2,0],[3,4]]);
+  assert.equal(f.video.currentTime,0);
+  assert.equal(f.video.muted,true);
+  assert.equal(f.finished.length,0);
+  f.advance(3.1);
+  assert.equal(f.video.muted,false);
+  assert.equal(f.player.position(),11.1);
+  f.player.stop();
+});
+test('seek skips a pending retry and requests the new segment immediately',()=>{
+  const f=fixture({size:1024});f.settle();
+  f.video.currentTime=1;f.video.ontimeupdate();
+  const old=f.pending();old.done=true;old.cb({code:'timeout'});
+  const retry=[...f.timers].find(([,t])=>t.ms===1000 && t.fn.name!=='checkProgress');
+  assert.ok(retry);
+  f.player.seek(33);f.settle();
+  assert.equal(f.timers.has(retry[0]),false);
+  assert.equal(f.parts.at(-2)[0],8);
+  assert.equal(f.player.position(),33);
+  f.player.stop();
+});
+test('repeated skips during sourceclose accumulate without loading intermediate fragments',()=>{
+  const f=fixture({size:1024});f.settle();f.advance(4);
+  f.player.key(39);f.player.key(39);f.player.key(39);f.player.key(37);
+  assert.equal(f.player.position(),24);
+  f.settle();
+  assert.equal(f.medias.length,2);
+  assert.equal(f.parts.at(-2)[0],6);
+  assert.equal(f.player.position(),24);
+  f.player.stop();
+});
 test('transfer only completed media fragments and preserve the 84 to 74 second control path',()=>{
   const f=fixture({worker:true});f.settle();
   for(let t=4;t<=84;t+=4)f.advance(t);
@@ -158,7 +269,7 @@ for(const paused of [false,true])test('84 → 74 decodes from 72 without native 
   const before=f.requests.length;
   f.player.key(37);f.settle();
   assert.equal(f.medias.length,2);
-  assert.deepEqual(f.writes,[0]);
+  assert.deepEqual(f.writes,[]);
   assert.deepEqual(f.parts.slice(-2),[[18,0],[19,4]]);
   assert.equal(f.video.paused,paused);
   if(paused)f.player.key(179);
@@ -181,7 +292,7 @@ test('two backward jumps then Stop restore the original output and report the la
   f.player.key(37);f.settle();f.advance(1);
   f.player.key(37);f.settle();
   assert.equal(f.player.position(),64);
-  assert.equal(f.video.muted,true);
+  assert.equal(f.video.muted,false,'the second target is an exact segment boundary');
   f.player.stop();
   assert.equal(f.video.style.visibility,'');
   assert.equal(f.video.muted,false);
@@ -228,7 +339,7 @@ test('Panasonic: alternating frames after 84 → 74 are not forward progress',()
   assert.equal(f.finished.length,0);
   f.poll(0.200022);
   assert.match(f.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/);
-  assert.deepEqual(f.writes,[0]);
+  assert.deepEqual(f.writes,[]);
   assert.equal(f.video.style.visibility,'visible');
   assert.equal(f.requests.filter(r=>r.path.endsWith('/Stopped')&&r.body.Failed).length,1);
   assert.equal(f.timers.size+f.active.size+f.workers.size+f.scripts.size,0);
@@ -260,7 +371,7 @@ test('ten minutes with repeated native eviction never replace the source or lose
     f.advance(t+0.02);
     assert.equal(f.medias[0].readyState,'open','film time '+t);
   }
-  assert.equal(f.medias.length,1);assert.deepEqual(f.writes,[0]);
+  assert.equal(f.medias.length,1);assert.deepEqual(f.writes,[]);
   assert.deepEqual(f.transfers,Array.from({length:153},(_,i)=>i));
   assert.deepEqual(f.medias[0].buffer.removals,[]);
   f.player.stop();
@@ -325,7 +436,8 @@ test('a seek beyond the buffered range supersedes a pending transfer with a fres
   assert.equal(f.player.position(),161);assert.equal(f.video.paused,true);
   assert.equal(f.medias.length,2);
   assert.equal(f.medias[0].buffer.removals.length,0);
-  assert.deepEqual(f.parts.slice(-3),[[40,0],[41,4],[42,8]]);
+  assert.deepEqual(f.parts.slice(-2),[[40,0],[41,4]]);
+  assert.equal(f.video.currentTime,0,'paused decoder waits at the keyframe');
   f.player.stop();
   assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,1610000000);
 });
@@ -345,7 +457,7 @@ test('no credit for a partially evicted fragment; new source keeps the full Work
   assert.equal(f.medias[0].readyState,'ended');
   assert.equal(f.medias[0].buffer.bytes,1024+100*MiB);
   f.ended();f.settle();assert.equal(f.medias.length,2);
-  assert.deepEqual(f.writes,[0]);assert.equal(f.player.position(),100);
+  assert.deepEqual(f.writes,[]);assert.equal(f.player.position(),100);
   assert.equal(f.transfers.length,27);
   f.advance(20.1);assert.equal(f.medias[1].readyState,'open');
   assert.equal(f.transfers.length,33);
@@ -378,7 +490,7 @@ test('continuous playback does not silently skip a lost unplayed range',()=>{
   const f=fixture({worker:true});f.settle();f.advance(4.5);
   f.evictTo(4.6);
   for(let i=0;i<3;i++)f.poll();
-  assert.deepEqual(f.writes,[0]);
+  assert.deepEqual(f.writes,[]);
   assert.match(f.finished[0][0],/Videopuffer/);
   assert.equal(f.workers.size+f.scripts.size+f.active.size+f.timers.size,0);
 });
@@ -446,7 +558,7 @@ test('film replay: segment 18 crosses the 32 MiB ceiling at the first pump past 
       const edge=size18===remaining+1?71.920022:71.840022;
       f.advance(edge);f.poll();f.poll();assert.equal(f.medias.length,1);
       f.poll();f.settle();assert.equal(f.medias.length,2);
-      assert.deepEqual(f.writes,[0],'no native seek on replacement');
+      assert.deepEqual(f.writes,[],'no native seek on replacement');
       assert.deepEqual(f.parts.slice(-2),[[18,0],[19,4]]);
       assert.equal(f.player.position(),72);
       assert.equal(f.player.duration(),1200);
@@ -464,7 +576,7 @@ for(const height of [2160,1080])test(`long ${height}p playback rotates bounded s
     f.advance(t-base+0.2);assert.equal(f.player.position(),t+0.2);
   }
   assert.deepEqual(f.parts.map(([part])=>part),f.parts.map((_,i)=>i),'every fragment appended once');
-  assert.deepEqual(f.writes,[0]);
+  assert.deepEqual(f.writes,[]);
   assert.equal(f.player.duration(),1200);
   assert.match(f.status.textContent,/0:04:56 \/ 0:20:00/);
   assert.ok(f.medias.length>=3,'recycle rather than accumulate unbounded media');
@@ -496,7 +608,7 @@ test('a drained source resumes with the already downloaded init and fragment eve
   assert.equal(f.player.ready(),true,'no new network response needed to resume');
   assert.equal(f.player.position(),28);
   assert.deepEqual(f.parts.at(-1),[7,0]);
-  assert.deepEqual(f.writes,[0]);
+  assert.deepEqual(f.writes,[]);
   f.player.stop();
 });
 test('the model switches within 750 ms at the Panasonic stop position without ended',()=>{
@@ -515,7 +627,7 @@ test('the model switches within 750 ms at the Panasonic stop position without en
   assert.ok(now>=500,'allow the decoder two stationary intervals');
   f.settle();
   assert.equal(f.player.position(),72);
-  assert.deepEqual(f.writes,[0]);
+  assert.deepEqual(f.writes,[]);
   f.player.stop();
 });
 test('72 s handoff separates the missing-ended wait from replacement startup',()=>{
@@ -580,7 +692,7 @@ test('Panasonic replay: release each drained source before creating its successo
     assert.equal(f.player.ready(),true);
   }
   f.advance(0.2);assert.equal(f.player.position(),248.2);
-  assert.deepEqual(f.writes,[0]);f.player.stop();
+  assert.deepEqual(f.writes,[]);f.player.stop();
   assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,2482000000);
 });
 test('a nonzero replacement clock at metadata is not evidence of progress',()=>{
@@ -653,7 +765,7 @@ test('resume with fractional durations, including a final fragment shorter than 
   const f=replay({start:4.5,count:9,lengths:[3.75,4.125,4,4,4,4,4,4,0.08]});
   f.settle();for(const t of [9,13,17,21,25])f.advance(t);
   assert.equal(f.medias[0].readyState,'ended');f.ended();f.settle();
-  assert.deepEqual(f.parts.at(-1),[8,0]);assert.deepEqual(f.writes,[4.5]);
+  assert.deepEqual(f.parts.at(-1),[8,0]);assert.deepEqual(f.writes,[]);
   assert.equal(f.player.position(),31.875);f.ended();assert.equal(f.finished[0][1],true);
 });
 test('a late ended notification cannot finish the replacement',()=>{
@@ -696,12 +808,12 @@ test('a seek supersedes a pending download on a replacement source',()=>{
   const f=replay();rotate(f);f.settle();
   f.video.currentTime=1;f.video.ontimeupdate();assert.ok(f.pending());
   f.player.seek(61);f.settle();assert.equal(f.player.position(),61);
-  assert.equal(f.video.currentTime,1);assert.equal(f.parts.some(([part])=>part===9),false);
+  assert.equal(f.video.currentTime,0);assert.equal(f.parts.some(([part])=>part===9),false);
   assert.equal(f.medias.length,3);f.player.stop();
 });
 test('paused reset preserves pause, position and ignores stale decoder events',()=>{
   const f=replay();rotate(f,true);f.settle();const time=f.video.currentTime;
-  assert.equal(f.video.paused,true);assert.ok(time>0);const count=f.requests.length;
+  assert.equal(f.video.paused,true);assert.equal(time,0);assert.equal(f.player.position(),34);const count=f.requests.length;
   f.medias[0].sourceopen();f.medias[0].buffer.updateend();f.medias[0].buffer.error();
   for(const reject of f.rejects)reject();
   assert.equal(f.finished.length,0);assert.equal(f.requests.length,count);
@@ -780,7 +892,8 @@ for(const paused of [false,true])test(`late metadata after cached-fragment updat
   assert.equal(f.finished.length,0,'do not set currentTime while HAVE_NOTHING');assert.equal(f.video.readyState,0);assert.equal(f.player.ready(),false);
   assert.equal(f.pending(),undefined,'wait rather than appending the entire remaining movie');
   f.metadata();f.settle();assert.equal(f.player.ready(),true);assert.equal(f.player.position(),saved);assert.equal(f.video.paused,paused);
-  f.video.currentTime+=1;f.metadata();assert.equal(f.player.position(),saved+1,'duplicate metadata event must not seek again');f.player.stop();
+  if(paused)f.player.key(179);
+  f.advance(paused?3:1);f.metadata();assert.equal(f.player.position(),saved+1,'duplicate metadata event must not seek again');f.player.stop();
 });
 test('stop while metadata is pending preserves position and ignores later metadata',()=>{
   const f=replay();const saved=waitForResetMetadata(f);assert.equal(f.finished.length,0);
