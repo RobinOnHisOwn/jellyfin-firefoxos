@@ -22,6 +22,7 @@ jobs:
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || 'macos-15' }}
     timeout-minutes: 30
     outputs:
+      app_changed: ${{ steps.changes.outputs.app_changed }}
       version: ${{ steps.package.outputs.version }}
       file: ${{ steps.package.outputs.file }}
       sha: ${{ steps.package.outputs.sha }}
@@ -30,6 +31,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
+
+      - name: Check app changes across the push
+        if: github.event_name == 'push'
+        id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- app/ assets/icon.svg)
+          if [[ -n "$files" ]]; then
+            echo "app_changed=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Check version
         if: github.event_name != 'pull_request'
@@ -82,6 +95,7 @@ jobs:
       - name: Verify raw ZIP digest and show rollout state
         if: steps.upload.outcome == 'success'
         env:
+          APP_CHANGED: ${{ steps.changes.outputs.app_changed }}
           EXPECTED: ${{ steps.package.outputs.sha }}
           UPLOADED: ${{ steps.upload.outputs.artifact-digest }}
         run: |
@@ -89,10 +103,10 @@ jobs:
           {
             echo "## Jellyfin TV $TV_VERSION · $GITHUB_SHA"
             echo "SHA-256: $EXPECTED"
-            if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$APP_CHANGED" == true ]]; then
               echo "Automatischer LAN-Rollout folgt. Eigene Anfrage am TV bestätigen."
             else
-              echo "Kein automatischer Rollout: nur Push-Läufe auf main installieren."
+              echo "Kein automatischer Rollout: nur main-Pushes mit App-Änderungen installieren."
             fi
             echo "Manueller Vergleich ohne TV: ./tv verify $GITHUB_RUN_ID"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -102,7 +116,7 @@ jobs:
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       github.repository == 'RobinOnHisOwn/jellyfin-firefoxos' &&
-      github.event.repository.private
+      github.event.repository.private && needs.check.outputs.app_changed == 'true'
     runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: read

@@ -9,7 +9,7 @@ Bedienbar mit der TV-Fernbedienung: Anmeldung, Bibliotheken, Suche und experimen
 
 - **Erstinstallation:** über [WebIDE](#erstinstallation-mit-webide). Die TV-CLI installiert keine neue App.
 - **Vorhandene App lokal aktualisieren:** [TV verbinden, prüfen und Update bestätigen](#vorhandene-tv-app-aktualisieren). Dafür sind weder Push noch GitHub Actions nötig.
-- **Automatischer Rollout:** Nach Integration auf `main` installiert [GitHub Actions](#github-actions--automatischer-tv-rollout) das geprüfte Paket. Ein Feature-Branch-Push oder PR installiert nichts; die Freigabe am TV bleibt nötig.
+- **Automatischer Rollout:** [GitHub Actions](#github-actions--automatischer-tv-rollout) startet den TV-Deploy nur bei Änderungen an `app/` oder `assets/icon.svg` auf `main`. Ein Feature-Branch-Push oder PR installiert nichts; die Freigabe am TV bleibt nötig.
 - **CLI bedienen:** [Befehlsübersicht und Verbindungsmodi](#tv-verbindung-wählen), [Live-Diagnose](#wiedergabe-live-diagnostizieren).
 
 Für alle lokalen Wege gelten die folgenden Nix-/devenv-Voraussetzungen.
@@ -71,11 +71,11 @@ Die veraltete WebIDE nur für diesen lokalen Debugger nutzen, nicht zum Surfen. 
 
 ## GitHub Actions → automatischer TV-Rollout
 
-**Push auf `main` → Tests und Firefox-Smoke → geprüftes ZIP → automatischer LAN-Deploy.** PRs bekommen nur gehostete Tests, keinen LAN-Runner. Ein manueller Workflow-Lauf baut ein ZIP, installiert aber nichts.
+Jeder Push auf `main` durchläuft die Tests und den Firefox-Smoke-Test und erzeugt ein geprüftes ZIP. **Nur wenn sich `app/` oder `assets/icon.svg` gegenüber dem Stand vor dem gesamten Push geändert haben, startet der LAN-Deploy.** Reine Änderungen an Dokumentation, Tests, CLI oder Workflow lösen keine TV-Anfrage aus. PRs bekommen nur gehostete Tests. Ein manueller Workflow-Lauf baut ein ZIP, installiert aber nichts.
 
 Ein Push kann die laufende TV-App schließen und eine neue Anmeldung erfordern. Firmware-Schutz bleibt aktiv: **Die eigene Debugger-Anfrage am TV innerhalb von 30 Sekunden bestätigen.** Bei ausgeschaltetem TV oder fehlender Freigabe endet der Versuch ohne Reconnect.
 
-### Vor dem nächsten Push
+### Vor dem nächsten App-Rollout
 
 Den TV einschalten und Devtools nur für das Update aktivieren. Wenn im [Workflow](.github/workflows/tv.yml) der Schritt **Update the existing TV app once** beginnt, die eigene Anfrage am TV bestätigen. Danach Devtools abschalten und erst dann anmelden. Keine Portweiterleitung einrichten.
 
@@ -250,7 +250,7 @@ Der Login-Token wird nach ausdrücklicher Freigabe **unverschlüsselt in localSt
 
 | Problem | Nächster Schritt |
 | --- | --- |
-| Deploy übersprungen oder wartet | Bei PR oder manuellem Workflow-Start ist „skipped“ beabsichtigt. Bei einem aktuellen Main-Push darf eine Wiederholung den Deploy nicht überspringen. Bei „queued“ Verfügbarkeit und Labels des Organisationsrunners prüfen. |
+| Deploy übersprungen oder wartet | Bei PRs, manuellen Starts und `main`-Pushes ohne App-Änderungen ist „skipped“ beabsichtigt. Bei „queued“ Verfügbarkeit und Labels des Organisationsrunners prüfen. |
 | Build/Download scheitert | Den ersten Nix-/Downloadfehler prüfen; zunächst `./tv check` ohne TV-Verbindung wiederholen. |
 | HTTPS-Anmeldung scheitert | Serveradresse, Zertifikatskette und Uhrzeit prüfen. Gecko 34 vertraut nicht automatisch heutigen Zertifikaten. **TLS nicht abschalten, nicht auf HTTP ausweichen.** |
 | Gespeicherter Login, Server gerade offline | **Erneut versuchen**; Netzwerkfehler erhalten den Token. 401/403 erfordern eine neue Anmeldung. |

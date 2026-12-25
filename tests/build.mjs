@@ -14,6 +14,10 @@ assert.doesNotMatch(workflow, /TV_RUNNER_GROUP|github\.ref_protected|GITHUB_REF_
   'a private main push needs neither a runner variable nor branch protection');
 assert.doesNotMatch(workflow, /github\.run_attempt\s*==\s*1|\$GITHUB_RUN_ATTEMPT"\s*==\s*1/,
   'explicit reruns must schedule deployment too');
+assert.match(workflow, /git diff --name-only "\$BEFORE" "\$GITHUB_SHA" -- app\/ assets\/icon\.svg\s*\)/,
+  'compare the app and packaged icon across the entire push');
+assert.match(workflow.split('\n  deploy:')[1].split('runs-on:')[0], /needs\.check\.outputs\.app_changed == 'true'/,
+  'skip the LAN runner unless app files changed');
 const lock = JSON.parse(read('devenv.lock'));
 const pkgs = lock.nodes[lock.nodes[lock.root].inputs.nixpkgs].locked;
 assert.equal(pkgs.rev, '048a61b1bf7f1d58f3103da0f7f4b2da8e5c261c', 'migration preserves nixpkgs');
