@@ -57,7 +57,7 @@
     if (responseType) xhr.responseType = responseType;
     if (!publicRequest) {
       var auth = 'MediaBrowser Client="Jellyfin Firefox OS", Device="Panasonic TV", DeviceId="' +
-        self.deviceId + '", Version="0.6.15"';
+        self.deviceId + '", Version="0.6.16"';
       if (self.token) auth += ', Token="' + quoted(self.token) + '"';
       xhr.setRequestHeader('Authorization', auth);
     }

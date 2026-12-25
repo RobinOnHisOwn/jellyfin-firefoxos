@@ -351,7 +351,7 @@
     return client.get(path, values, function (error, result) {
       if (current !== generation) return;
       if (error) { fail(error); return; }
-      callback(result && result.Items || []);
+      callback(result && Array.isArray(result.Items) ? result.Items : []);
     });
   }
   function home() {
@@ -453,35 +453,67 @@
     var position = item.UserData && item.UserData.PlaybackPositionTicks / 10000000;
     return position > 0 && isFinite(position) ? position : 0;
   }
-  function seriesPlay(client, current, content, series) {
+  function playableEpisode(episode, seriesId) {
+    return episode && episode.Type === 'Episode' && episode.SeriesId === seriesId &&
+      !episode.IsMissing && episode.LocationType !== 'Virtual' &&
+      typeof episode.Id === 'string' && /^[a-z0-9_-]+$/i.test(episode.Id);
+  }
+  function showEpisodes(client, current, content, parent, back) {
     var initial = document.activeElement;
     var button = node('button', 'button primary');
     button.style.display = 'none';
     content.appendChild(button);
-    function offer(episode, label) {
-      if (current !== generation) return;
-      if (!episode || episode.Type !== 'Episode' || episode.SeriesId !== series.Id ||
-          episode.IsMissing || episode.LocationType === 'Virtual' ||
-          typeof episode.Id !== 'string' || !/^[a-z0-9_-]+$/i.test(episode.Id)) return;
+    function openChild(child) {
+      detail(child, function () { detail(parent, back); });
+    }
+    function offer(episode, label, start) {
       if (typeof episode.ParentIndexNumber === 'number') label += ' · S' + episode.ParentIndexNumber;
       if (typeof episode.IndexNumber === 'number') label += ' E' + episode.IndexNumber;
       button.textContent = label + (episode.Name ? ' · ' + episode.Name : '');
       button.id = 'play';
-      button.onclick = function () { launch(client, episode, resumeSeconds(episode), null, series); };
+      button.onclick = function () { launch(client, episode, start, null, parent); };
       button.style.display = '';
       if (document.activeElement === initial) button.focus();
     }
+    if (parent.Type === 'Season') {
+      activeRequest = fetchItems(client, current, '/Shows/' + encodeURIComponent(parent.SeriesId) + '/Episodes', {
+        userId: client.user.Id, seasonId: parent.Id, enableUserData: true,
+        fields: 'PrimaryImageAspectRatio,Overview,MediaStreams'
+      }, function (items) {
+        var list = items.filter(function (episode) {
+          return playableEpisode(episode, parent.SeriesId) && (!episode.SeasonId || episode.SeasonId === parent.Id);
+        });
+        if (!list.length) { text('message', 'Keine abspielbaren Folgen in dieser Staffel.'); return; }
+        var next, partial;
+        list.forEach(function (episode) {
+          if (episode.UserData && episode.UserData.Played) return;
+          if (!next) next = episode;
+          if (!partial && resumeSeconds(episode)) partial = episode;
+        });
+        if (partial) offer(partial, 'Weiterschauen', resumeSeconds(partial));
+        else if (next) offer(next, next === list[0] ? 'Abspielen' : 'Weiterschauen', 0);
+        else offer(list[0], 'Erneut abspielen', 0);
+        rows(content, 'Episoden', list, '', openChild);
+      });
+      return;
+    }
+    function offerSeries(episode, label) {
+      if (current === generation && playableEpisode(episode, parent.Id)) offer(episode, label, resumeSeconds(episode));
+    }
     client.get('/Shows/NextUp', {
-      seriesId: series.Id, userId: client.user.Id, limit: 1, enableResumable: true,
+      seriesId: parent.Id, userId: client.user.Id, limit: 1, enableResumable: true,
       enableUserData: true, fields: 'MediaStreams'
     }, function (error, data) {
       if (current !== generation || error || !data || !Array.isArray(data.Items)) return;
-      if (data.Items.length) { offer(data.Items[0], 'Weiterschauen'); return; }
-      client.get('/Shows/' + encodeURIComponent(series.Id) + '/Episodes', {
+      if (data.Items.length) { offerSeries(data.Items[0], 'Weiterschauen'); return; }
+      client.get('/Shows/' + encodeURIComponent(parent.Id) + '/Episodes', {
         userId: client.user.Id, limit: 1, isMissing: false, enableUserData: true, fields: 'MediaStreams'
       }, function (err, result) {
-        if (!err && result && Array.isArray(result.Items)) offer(result.Items[0], 'Abspielen');
+        if (!err && result && Array.isArray(result.Items)) offerSeries(result.Items[0], 'Abspielen');
       });
+    });
+    activeRequest = fetchItems(client, current, '/Shows/' + encodeURIComponent(parent.Id) + '/Seasons', { userId: client.user.Id }, function (seasons) {
+      rows(content, 'Staffeln', seasons, '', openChild);
     });
   }
   function detail(item, back) {
@@ -496,13 +528,9 @@
       image(item, 1600, function (url) {
         content.style.backgroundImage = 'linear-gradient(90deg,#101014 5%,rgba(16,16,20,.84) 52%,rgba(16,16,20,.3)),url("' + url + '")';
       }, true);
-      if (item.Type === 'Series') {
-        seriesPlay(client, current, content, item);
-        activeRequest = fetchItems(client, current, '/Shows/' + encodeURIComponent(item.Id) + '/Seasons', { userId: client.user.Id }, function (seasons) {
-          rows(content, 'Staffeln', seasons, '', episodes);
-        });
-      } else if (item.Type === 'Season') episodes(item);
-      else if (item.Type === 'Movie' || item.Type === 'Episode') {
+      if (item.Type === 'Series' || item.Type === 'Season') {
+        showEpisodes(client, current, content, item, back);
+      } else if (item.Type === 'Movie' || item.Type === 'Episode') {
         var start = resumeSeconds(item);
         var play = node('button', 'button primary', start ? 'Fortsetzen' : 'Abspielen');
         play.id = 'play';
@@ -529,7 +557,7 @@
       }
     });
   }
-  function launch(client, item, start, selection, series) {
+  function launch(client, item, start, selection, returnItem) {
     if (player) return;
     generation++;
     clearImages();
@@ -540,23 +568,15 @@
     player = window.TVControls(client, item, start, screen, node, playback, selection, function (error, transition) {
       player = null;
       if (!error && transition) {
-        launch(client, transition.item, transition.start, transition.selection, series);
+        launch(client, transition.item, transition.start, transition.selection, returnItem);
         return;
       }
-      detail(series || item, root._back);
+      detail(returnItem || item, root._back);
       if (error) text('message', error);
     }, rememberPlayback);
     player.open();
   }
   window.addEventListener('pagehide', function () { if (player) player.stop(); });
-  function episodes(season) {
-    authenticated(function (client, current) {
-      var content = document.getElementById('content');
-      fetchItems(client, current, '/Shows/' + encodeURIComponent(season.SeriesId) + '/Episodes', { userId: client.user.Id, seasonId: season.Id, fields: 'PrimaryImageAspectRatio,Overview,MediaStreams' }, function (items) {
-        rows(content, 'Episoden · ' + season.Name, items, '', detail);
-      });
-    });
-  }
   function moveFocus(direction) {
     var controls = root.querySelectorAll('button,.field');
     var active = document.activeElement;
