@@ -201,28 +201,26 @@ test('three actual playlist segments, clamped to playable boundaries',()=>{
   assert.equal(f.video.muted,false);
   f.player.stop();
 });
-for(const seeking of [true,false])test('buffered forward skip stuck at the target restarts once, seeking='+seeking,()=>{
-  const f=fixture({size:1024,height:1080});f.settle();
-  f.player.key(39);assert.deepEqual(f.writes,[12]);
-  f.video.seeking=seeking;
-  f.poll();f.poll();assert.equal(f.medias[0].readyState,'open');
-  f.poll();f.video.seeking=false;f.settle();
-  assert.equal(f.medias.length,2);
-  assert.equal(f.player.position(),12);
-  assert.equal(f.video.currentTime,0);
-  assert.deepEqual(f.writes,[12]);
-  f.advance(0.2);f.poll();f.poll();f.poll();f.settle();
-  assert.equal(f.medias.length,2);
-  assert.equal(f.player.position(),12.2);
-  f.player.stop();
-});
-test('alternating between adjacent frames is not a successful forward skip',()=>{
-  const f=fixture({size:1024,height:1080});f.settle();f.player.key(39);
-  for(const time of [12.04,12,12.04])f.poll(time);
+test('Panasonic 40 → 52: first buffered skip replaces the source before the 52.2 s freeze',()=>{
+  const f=fixture({size:1024,height:720,muted:false});f.settle();
+  for(let t=4;t<=40;t+=4)f.advance(t);
+  assert.ok(f.video.buffered.end(0)>52);
+  const before=f.parts.length;
+  f.player.key(39);
+  assert.deepEqual(f.writes,[],'never seek natively into the warm buffer');
+  assert.equal(f.player.position(),52);
+  assert.equal(f.medias[0].readyState,'closed');
   f.settle();
   assert.equal(f.medias.length,2);
-  assert.equal(f.player.position(),12);
+  assert.equal(f.video.currentTime,0);
+  assert.deepEqual(f.parts[before],[13,0]);
+  assert.equal(f.video.paused,false);
+  assert.equal(f.video.muted,false);
+  for(const time of [0.2,1.2,2.2,3.2]){f.advance(time);f.poll();}
+  assert.equal(f.player.position(),55.2);
+  assert.equal(f.medias.length,2);
   f.player.stop();
+  assert.equal(f.requests.find(r=>r.path.endsWith('/Stopped')).body.PositionTicks,552000000);
 });
 for(const paused of [false,true])test('toggle during sourceclose changes the requested pause state: '+paused,()=>{
   const f=fixture({size:1024});f.settle();f.advance(4);
@@ -234,13 +232,16 @@ for(const paused of [false,true])test('toggle during sourceclose changes the req
   assert.equal(f.player.position(),33);
   f.player.stop();
 });
-test('a successful buffered skip keeps the source and a paused skip never starts playback',()=>{
-  const f=fixture({size:1024,height:1080});f.settle();
-  f.player.key(39);f.advance(12.2);f.poll();f.poll();f.poll();f.settle();
-  assert.equal(f.medias.length,1);
-  f.video.pause();f.player.seek(13);f.settle();
+for(const paused of [true,false])test('buffered precise seek restarts at the keyframe, paused='+paused,()=>{
+  const f=fixture({size:1024,height:1080,muted:false});f.settle();
+  if(paused)f.video.pause();
+  f.player.seek(13);f.settle();
   assert.equal(f.medias.length,2);assert.equal(f.player.position(),13);
-  assert.equal(f.video.paused,true);assert.deepEqual(f.writes,[12]);
+  assert.equal(f.video.paused,paused);assert.deepEqual(f.writes,[]);
+  assert.equal(f.video.muted,true);
+  if(paused)f.player.key(179);
+  f.advance(1);
+  assert.equal(f.video.muted,false);assert.equal(f.player.position(),13);
   f.player.stop();
 });
 test('unbuffered fast-forward cancels an obsolete GET and waits for sourceclose',()=>{

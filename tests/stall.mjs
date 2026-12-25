@@ -56,6 +56,11 @@ for(const position of [48,48.5]){
   f.tick(46000);assert.match(f.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/,'detect eventless stalls');
   assert.equal(f.timers.size,0,'terminal stall cleans up timers');
 }
+// The TV reported playback even when only two adjacent frames alternated.
+const flicker=fixture();
+for(let i=0;i<50;i++){flicker.position(i%2?48.04:48);flicker.tick(1000);}
+assert.match(flicker.finished[0]?.[0]||'',/Kein Wiedergabefortschritt/);
+assert.deepEqual(flicker.assignments,[]);
 const moving=fixture();for(let i=0;i<60;i++){moving.position(48.5+i*0.1);moving.tick(1000);}
 assert.equal(moving.finished.length,0,'a progressing playback must not time out');moving.player.stop();
 const appending=fixture();appending.video.buffered.start=()=>4;appending.position(51.980022);appending.buffer.updating=true;appending.tick(4000);
