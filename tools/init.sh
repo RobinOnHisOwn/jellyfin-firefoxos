@@ -18,6 +18,8 @@ if [ -e /sys/class/net/eth0 ]; then
 fi
 ip link set lo up
 if grep -qw smoke /proc/cmdline; then
+  # Keep the temporary Firefox profiles off the nearly full initramfs.
+  mount -t tmpfs -o size=256m tmpfs /tmp || poweroff -f
   sleep 2
   echo ping | timeout 6 nc 10.0.2.100 52222 | grep -q ping || { echo FORWARD_FAILED; poweroff -f; }
   echo FORWARD_OK
@@ -43,6 +45,8 @@ fi
 /firefox/firefox -no-remote -profile /root/profile -chrome chrome://webide/content/webide.xul &
 browser=$!
 if grep -qw smoke /proc/cmdline; then
+  # Let WebIDE finish its first launch before starting another Firefox profile.
+  timeout 45 xdotool search --sync --onlyvisible --name WebIDE >/dev/null || { echo WEBIDE_FAILED; poweroff -f; }
   mkdir /tmp/test
   cp /etc/user.js /tmp/test/
   cp -R /app /tmp/probe
